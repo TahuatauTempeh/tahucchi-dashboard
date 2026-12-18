@@ -139,6 +139,10 @@ pub fn handle_message(
             let _ = state.config.save();
             reload_mascot_frames(state);
         }
+        AppMessage::SetCustomPixelCursor(enabled) => {
+            state.config.custom_pixel_cursor = enabled;
+            let _ = state.config.save();
+        }
         AppMessage::SelectTheme(name) => {
             state.config.theme = name;
             let _ = state.config.save();

@@ -25,6 +25,7 @@ pub enum AppMessage {
     SetMascotOutlineIntensity(f32),
     SetMascotPixelated(bool),
     SetMascotPixelRes(u32),
+    SetCustomPixelCursor(bool),
     SelectTheme(String),
     RefreshData,
     StartBot,

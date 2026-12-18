@@ -297,8 +297,9 @@ pub fn render(
         render_page_help_modal(ctx, state.active_route, palette, &mut messages);
     }
 
-    // --- 6. FOREGROUND UI SPARKS & TRANSITION SWEEP ---
+    // --- 6. FOREGROUND UI SPARKS, TRANSITION SWEEP & PIXEL CURSOR ---
     effects.paint_overlay(ctx, palette);
+    effects.paint_pixel_cursor(ctx, palette, state.config.custom_pixel_cursor);
 
     messages
 }

@@ -38,6 +38,10 @@ fn default_mascot_pixel_res() -> u32 {
     42
 }
 
+fn default_custom_pixel_cursor() -> bool {
+    true
+}
+
 // --- APP CONFIGURATION ---
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -66,6 +70,8 @@ pub struct AppConfig {
     pub mascot_outline_intensity: f32,
     #[serde(default = "default_mascot_pixel_res")]
     pub mascot_pixel_res: u32,
+    #[serde(default = "default_custom_pixel_cursor")]
+    pub custom_pixel_cursor: bool,
     #[serde(default)]
     pub music_dir_override: String,
     #[serde(default = "default_music_volume")]
@@ -91,6 +97,7 @@ impl Default for AppConfig {
             mascot_outline_only: default_mascot_outline_only(),
             mascot_outline_intensity: default_mascot_outline_intensity(),
             mascot_pixel_res: default_mascot_pixel_res(),
+            custom_pixel_cursor: default_custom_pixel_cursor(),
             music_dir_override: String::new(),
             music_volume: default_music_volume(),
         }

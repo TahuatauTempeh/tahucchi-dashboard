@@ -70,6 +70,14 @@ pub fn render(
                             }
                         }
                     });
+                    ui.add_space(8.0);
+                    let mut pixel_cursor = state.config.custom_pixel_cursor;
+                    if ui
+                        .checkbox(&mut pixel_cursor, "Use custom pixel mouse cursor")
+                        .changed()
+                    {
+                        messages.push(AppMessage::SetCustomPixelCursor(pixel_cursor));
+                    }
                 },
             );
 

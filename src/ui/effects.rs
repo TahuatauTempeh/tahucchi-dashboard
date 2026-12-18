@@ -273,4 +273,133 @@ impl UiEffects {
             painter.circle_filled(spark.pos, spark.size * life, clr);
         }
     }
+
+    // --- CUSTOM PIXEL MOUSE CURSOR ---
+    // Replaces standard OS cursor (arrow, hand, text I-beam) with crisp retro pixel sprites
+    pub fn paint_pixel_cursor(&self, ctx: &egui::Context, theme: &ThemePalette, enabled: bool) {
+        if !enabled {
+            return;
+        }
+        let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+
+        let requested = ctx.output(|o| o.cursor_icon);
+        let kind = match requested {
+            egui::CursorIcon::Default => 0, // pixel arrow
+            egui::CursorIcon::PointingHand
+            | egui::CursorIcon::Grab
+            | egui::CursorIcon::Grabbing => 1, // pixel hand
+            egui::CursorIcon::Text | egui::CursorIcon::VerticalText => 2, // pixel I-beam
+            _ => return,                    // keep native edge-resize cursors intact
+        };
+
+        ctx.output_mut(|o| o.cursor_icon = egui::CursorIcon::None);
+
+        let pressed = ctx.input(|i| i.pointer.primary_down());
+        let press_shift = if pressed {
+            Vec2::new(1.0, 1.0)
+        } else {
+            Vec2::ZERO
+        };
+
+        let painter = ctx.layer_painter(LayerId::new(
+            Order::Debug,
+            egui::Id::new("tahucchi_pixel_cursor_layer"),
+        ));
+
+        let px = 2.0_f32;
+        let outline = if theme.is_dark {
+            Color32::from_rgb(0x12, 0x12, 0x16)
+        } else {
+            theme.text_primary
+        };
+        let body = if pressed {
+            theme.accent
+        } else {
+            Color32::from_rgb(0xFF, 0xFC, 0xF7)
+        };
+        let accent = theme.accent;
+
+        let (sprite, hotspot): (&[&str], Vec2) = match kind {
+            1 => (
+                // Pixel pointing hand (13x15)
+                &[
+                    "....OO.......",
+                    "...OAAO......",
+                    "...OAAO......",
+                    "...OFFO......",
+                    "...OFFOOO....",
+                    "...OFFOFFOO..",
+                    ".OOFFOFFOFFO.",
+                    "OAFFFOFFOFFO.",
+                    "OAFFFFFFFFFFO",
+                    ".OFFFFFFFFFFO",
+                    "..OFFFFFFFFFO",
+                    "..OFFFFFFFFO.",
+                    "...OAAAAAAO..",
+                    "...OOOOOOOO..",
+                    ".............",
+                ],
+                Vec2::new(4.0 * px, 0.0),
+            ),
+            2 => (
+                // Pixel text I-beam (7x13)
+                &[
+                    "OOOOOOO",
+                    "OAAAAAO",
+                    "OOOFFOO",
+                    "..OFO..",
+                    "..OFO..",
+                    "..OFO..",
+                    "..OFO..",
+                    "..OFO..",
+                    "..OFO..",
+                    "..OFO..",
+                    "OOOFFOO",
+                    "OAAAAAO",
+                    "OOOOOOO",
+                ],
+                Vec2::new(3.0 * px, 6.0 * px),
+            ),
+            _ => (
+                // Pixel arrow (12x15)
+                &[
+                    "OO..........",
+                    "OAO.........",
+                    "OFFO........",
+                    "OFFFO.......",
+                    "OFFFFO......",
+                    "OFFFFFO.....",
+                    "OFFFFFFO....",
+                    "OFFFFFFFO...",
+                    "OFFFFFFFFO..",
+                    "OFFFFFAAAAO.",
+                    "OFFOFOOOOO..",
+                    "OFO.OFO.....",
+                    "OO..OFFO....",
+                    "....OFFO....",
+                    ".....OO.....",
+                ],
+                Vec2::ZERO,
+            ),
+        };
+
+        let origin = pos - hotspot + press_shift;
+        for (ry, row) in sprite.iter().enumerate() {
+            for (cx, ch) in row.chars().enumerate() {
+                let color = match ch {
+                    'O' => outline,
+                    'F' => body,
+                    'A' => accent,
+                    _ => continue,
+                };
+                let sq = Rect::from_min_size(
+                    Pos2::new(origin.x + (cx as f32) * px, origin.y + (ry as f32) * px),
+                    Vec2::splat(px),
+                );
+                painter.rect_filled(sq, 0.0, color);
+            }
+        }
+    }
 }
