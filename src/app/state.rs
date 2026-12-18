@@ -9,6 +9,7 @@ pub enum Route {
     History = 2,
     Profiles = 3,
     Usage = 4,
+    Settings = 5,
 }
 
 impl Route {
@@ -25,6 +26,17 @@ impl Route {
 
     pub fn from_index(idx: usize) -> Self {
         Self::ALL.get(idx).copied().unwrap_or(Route::Overview)
+    }
+
+    pub fn nav_index(self) -> Option<usize> {
+        match self {
+            Route::Overview => Some(0),
+            Route::Customize => Some(1),
+            Route::History => Some(2),
+            Route::Profiles => Some(3),
+            Route::Usage => Some(4),
+            Route::Settings => None,
+        }
     }
 }
 

@@ -1,9 +1,11 @@
 use crate::domain::{ChatRow, DbSnapshot, McWorld, ModelUsage, UserProfile};
+use crate::services::discord_api::resolve_channel_name;
 use chrono::Local;
 use native_tls::TlsConnector;
 use postgres::{Client, NoTls};
 use postgres_native_tls::MakeTlsConnector;
 use rusqlite::Connection;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -338,6 +340,7 @@ pub enum DbCommand {
     Configure {
         database_url: Option<String>,
         sqlite_path: PathBuf,
+        discord_token: Option<String>,
     },
     Refresh,
     SetMood(String),
@@ -359,36 +362,49 @@ pub struct DbWorker {
 }
 
 impl DbWorker {
-    pub fn spawn(database_url: Option<String>, sqlite_path: PathBuf) -> Self {
+    pub fn spawn(
+        database_url: Option<String>,
+        sqlite_path: PathBuf,
+        discord_token: Option<String>,
+    ) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<DbCommand>();
         let (evt_tx, evt_rx) = mpsc::channel::<DbEvent>();
 
         thread::spawn(move || {
             let mut db_url = database_url;
             let mut sq_path = sqlite_path;
+            let mut dc_token = discord_token;
+            let mut channel_cache: HashMap<String, Option<String>> = HashMap::new();
             let mut repo = connect_repository(&db_url, &sq_path, &evt_tx);
-            let _ = evt_tx.send(DbEvent::Snapshot(poll_snapshot(&mut repo, &db_url, &sq_path)));
+            let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
+            enrich_channel_names(&mut snap, &dc_token, &mut channel_cache);
+            let _ = evt_tx.send(DbEvent::Snapshot(snap));
 
             while let Ok(cmd) = cmd_rx.recv() {
                 match cmd {
                     DbCommand::Configure {
                         database_url,
                         sqlite_path,
+                        discord_token,
                     } => {
+                        if discord_token != dc_token {
+                            channel_cache.clear();
+                        }
                         db_url = database_url;
                         sq_path = sqlite_path;
+                        dc_token = discord_token;
                         repo = connect_repository(&db_url, &sq_path, &evt_tx);
-                        let _ = evt_tx.send(DbEvent::Snapshot(poll_snapshot(
-                            &mut repo, &db_url, &sq_path,
-                        )));
+                        let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
+                        enrich_channel_names(&mut snap, &dc_token, &mut channel_cache);
+                        let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
                     DbCommand::Refresh => {
                         if repo.is_none() {
                             repo = connect_repository(&db_url, &sq_path, &evt_tx);
                         }
-                        let _ = evt_tx.send(DbEvent::Snapshot(poll_snapshot(
-                            &mut repo, &db_url, &sq_path,
-                        )));
+                        let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
+                        enrich_channel_names(&mut snap, &dc_token, &mut channel_cache);
+                        let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
                     DbCommand::SetMood(mood) => {
                         if repo.is_none() {
@@ -400,9 +416,9 @@ impl DbWorker {
                             None => Err("Not connected to database".to_string()),
                         };
                         emit_action(&evt_tx, &mut repo, res, format!("Mood updated to '{mood}'."));
-                        let _ = evt_tx.send(DbEvent::Snapshot(poll_snapshot(
-                            &mut repo, &db_url, &sq_path,
-                        )));
+                        let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
+                        enrich_channel_names(&mut snap, &dc_token, &mut channel_cache);
+                        let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
                     DbCommand::ForgiveUser(user_id) => {
                         if repo.is_none() {
@@ -413,9 +429,9 @@ impl DbWorker {
                             None => Err("Not connected to database".to_string()),
                         };
                         emit_action(&evt_tx, &mut repo, res, "Cleared grudge for user.".to_string());
-                        let _ = evt_tx.send(DbEvent::Snapshot(poll_snapshot(
-                            &mut repo, &db_url, &sq_path,
-                        )));
+                        let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
+                        enrich_channel_names(&mut snap, &dc_token, &mut channel_cache);
+                        let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
                     DbCommand::UpdateTraits { user_id, traits } => {
                         if repo.is_none() {
@@ -426,9 +442,9 @@ impl DbWorker {
                             None => Err("Not connected to database".to_string()),
                         };
                         emit_action(&evt_tx, &mut repo, res, "Saved updated traits.".to_string());
-                        let _ = evt_tx.send(DbEvent::Snapshot(poll_snapshot(
-                            &mut repo, &db_url, &sq_path,
-                        )));
+                        let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
+                        enrich_channel_names(&mut snap, &dc_token, &mut channel_cache);
+                        let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
                 }
             }
@@ -447,6 +463,40 @@ impl DbWorker {
             out.push(evt);
         }
         out
+    }
+}
+
+fn enrich_channel_names(
+    snap: &mut DbSnapshot,
+    discord_token: &Option<String>,
+    cache: &mut HashMap<String, Option<String>>,
+) {
+    for world in &snap.worlds {
+        let key = format!("mc:{}", world.world_id);
+        let label = format!("MC: {}", world.world_name);
+        snap.channel_names.insert(key, label);
+    }
+
+    let Some(token) = discord_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
+        return;
+    };
+
+    let mut seen = Vec::new();
+    for msg in &snap.messages {
+        let ch = &msg.channel_id;
+        if !ch.is_empty() && ch.bytes().all(|b| b.is_ascii_digit()) && !seen.contains(ch) {
+            seen.push(ch.clone());
+        }
+    }
+
+    for ch in seen {
+        if !cache.contains_key(&ch) {
+            let resolved = resolve_channel_name(token, &ch);
+            cache.insert(ch.clone(), resolved);
+        }
+        if let Some(Some(name)) = cache.get(&ch) {
+            snap.channel_names.insert(ch, name.clone());
+        }
     }
 }
 

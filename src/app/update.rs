@@ -118,9 +118,11 @@ fn reload_env_and_reconnect(state: &mut AppState, db: &DbWorker) {
         Ok(lines) => {
             state.env_lines = lines;
             let db_url = find_env_value(&state.env_lines, "DATABASE_URL");
+            let discord_token = find_env_value(&state.env_lines, "DISCORD_TOKEN");
             db.send(DbCommand::Configure {
                 database_url: db_url,
                 sqlite_path: state.config.sqlite_path(),
+                discord_token,
             });
             state.set_status(true, "Reloaded .env & reconnected.");
         }

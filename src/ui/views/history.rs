@@ -1,7 +1,7 @@
 use crate::app::message::AppMessage;
 use crate::app::state::AppState;
 use crate::domain::ChatRow;
-use crate::ui::format::{format_channel, format_ts, truncate_chars};
+use crate::ui::format::{format_channel_named, format_ts, truncate_chars};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea,
@@ -70,7 +70,18 @@ pub fn render(
                                     for (ch_id, list) in &by_channel {
                                         let selected = state.selected_channel.as_deref()
                                             == Some(ch_id.as_str());
-                                        let full_ch = format_channel(ch_id);
+                                        let full_ch = format_channel_named(
+                                            ch_id,
+                                            &state.snapshot.channel_names,
+                                        );
+                                        let hover_ch = if full_ch == format!("#{ch_id}")
+                                            || ch_id.starts_with("mc:")
+                                            || ch_id == "terminal"
+                                        {
+                                            full_ch.clone()
+                                        } else {
+                                            format!("{full_ch}  (ID: {ch_id})")
+                                        };
                                         let label =
                                             format!("{} ({})", truncate_chars(&full_ch, 16), list.len());
                                         let fill = if selected {
@@ -90,7 +101,7 @@ pub fn render(
                                                 ui.available_width().max(120.0),
                                                 28.0,
                                             ));
-                                        let resp = ui.add(btn).on_hover_text(full_ch);
+                                        let resp = ui.add(btn).on_hover_text(hover_ch);
                                         if resp.clicked() {
                                             messages.push(AppMessage::SelectChannel(ch_id.clone()));
                                         }
@@ -115,7 +126,9 @@ pub fn render(
                             let heading = state
                                 .selected_channel
                                 .as_deref()
-                                .map(format_channel)
+                                .map(|id| {
+                                    format_channel_named(id, &state.snapshot.channel_names)
+                                })
                                 .unwrap_or_else(|| "Select a channel".to_string());
                             ui.label(
                                 RichText::new(heading)

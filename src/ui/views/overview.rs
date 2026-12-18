@@ -3,13 +3,11 @@ use crate::app::state::AppState;
 use crate::domain::LogLevel;
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{badge_pill, draw_kpi_card, primary_pill_btn, secondary_pill_btn};
-use crate::ui::format::{format_channel, format_num, format_ts};
+use crate::ui::format::{format_channel_named, format_num, format_ts};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
     self, Align, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea, Stroke, Ui,
 };
-
-const QUICK_MOODS: &[&str] = &["chill", "sleepy", "playful", "annoyed", "sad", "warm"];
 
 pub fn render(
     ui: &mut Ui,
@@ -166,42 +164,6 @@ pub fn render(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width().max(140.0));
                             ui.label(
-                                RichText::new("Quick Mood Override")
-                                    .font(FontId::proportional(13.5))
-                                    .strong(),
-                            );
-                            ui.label(
-                                RichText::new("Applies live to Wispbyte & local Mac")
-                                    .font(FontId::proportional(11.5))
-                                    .color(theme.text_secondary),
-                            );
-                            ui.add_space(8.0);
-                            ui.horizontal_wrapped(|ui| {
-                                for mood in QUICK_MOODS {
-                                    let active = state.snapshot.mood.eq_ignore_ascii_case(mood);
-                                    let resp = if active {
-                                        primary_pill_btn(
-                                            ui,
-                                            theme,
-                                            mood,
-                                            state.snapshot.connected,
-                                        )
-                                    } else {
-                                        secondary_pill_btn(
-                                            ui,
-                                            theme,
-                                            mood,
-                                            state.snapshot.connected,
-                                        )
-                                    };
-                                    if resp.clicked() {
-                                        messages.push(AppMessage::SetMood((*mood).to_string()));
-                                    }
-                                }
-                            });
-
-                            ui.add_space(14.0);
-                            ui.label(
                                 RichText::new("Active Grudges")
                                     .font(FontId::proportional(13.5))
                                     .strong(),
@@ -227,41 +189,39 @@ pub fn render(
                                 for prof in offended {
                                     theme.subtle_frame().show(ui, |ui| {
                                         ui.set_width((ui.available_width() - 4.0).max(120.0));
-                                        ui.horizontal_top(|ui| {
-                                            ui.vertical(|ui| {
-                                                ui.set_max_width(
-                                                    (ui.available_width() - 84.0).max(80.0),
-                                                );
-                                                ui.label(
-                                                    RichText::new(&prof.display_name)
-                                                        .strong()
-                                                        .color(theme.warning),
-                                                );
-                                                if !prof.offended_reason.is_empty() {
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            RichText::new(&prof.offended_reason)
+                                        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                            if primary_pill_btn(
+                                                ui,
+                                                theme,
+                                                "Forgive",
+                                                state.snapshot.connected,
+                                            )
+                                            .clicked()
+                                            {
+                                                messages.push(AppMessage::ForgiveUser(
+                                                    prof.user_id.clone(),
+                                                ));
+                                            }
+                                            ui.add_space(8.0);
+                                            ui.with_layout(
+                                                Layout::top_down(Align::Min),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(&prof.display_name)
+                                                            .strong()
+                                                            .color(theme.warning),
+                                                    );
+                                                    if !prof.offended_reason.is_empty() {
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(
+                                                                    &prof.offended_reason,
+                                                                )
                                                                 .font(FontId::proportional(11.0))
                                                                 .color(theme.text_secondary),
-                                                        )
-                                                        .wrap(),
-                                                    );
-                                                }
-                                            });
-                                            ui.with_layout(
-                                                Layout::right_to_left(Align::Center),
-                                                |ui| {
-                                                    if primary_pill_btn(
-                                                        ui,
-                                                        theme,
-                                                        "Forgive",
-                                                        state.snapshot.connected,
-                                                    )
-                                                    .clicked()
-                                                    {
-                                                        messages.push(AppMessage::ForgiveUser(
-                                                            prof.user_id.clone(),
-                                                        ));
+                                                            )
+                                                            .wrap(),
+                                                        );
                                                     }
                                                 },
                                             );
@@ -337,9 +297,12 @@ fn render_cloud_activity(ui: &mut Ui, state: &AppState, theme: &ThemePalette) {
                                 .color(if is_bot { theme.accent } else { theme.success }),
                         );
                         ui.label(
-                            RichText::new(format_channel(&row.channel_id))
-                                .font(FontId::proportional(11.0))
-                                .color(theme.text_secondary),
+                            RichText::new(format_channel_named(
+                                &row.channel_id,
+                                &state.snapshot.channel_names,
+                            ))
+                            .font(FontId::proportional(11.0))
+                            .color(theme.text_secondary),
                         );
                         ui.label(
                             RichText::new(format_ts(row.created_at))

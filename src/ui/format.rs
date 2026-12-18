@@ -1,4 +1,5 @@
 use chrono::{Local, TimeZone};
+use std::collections::HashMap;
 
 pub fn format_num(n: i64) -> String {
     let s = n.abs().to_string();
@@ -21,6 +22,13 @@ pub fn format_channel(ch: &str) -> String {
     } else {
         format!("#{ch}")
     }
+}
+
+pub fn format_channel_named(ch: &str, names: &HashMap<String, String>) -> String {
+    names
+        .get(ch)
+        .cloned()
+        .unwrap_or_else(|| format_channel(ch))
 }
 
 pub fn format_ts(epoch: f64) -> String {

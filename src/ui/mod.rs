@@ -9,7 +9,8 @@ use crate::app::state::{AppState, Route};
 use crate::services::db_repository::now_epoch;
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
-    badge_pill, danger_pill_btn, primary_pill_btn, secondary_pill_btn, segmented_nav,
+    badge_pill, danger_pill_btn, gear_icon_btn, primary_pill_btn, secondary_pill_btn,
+    segmented_nav,
 };
 use crate::ui::format::truncate_chars;
 use crate::ui::theme::{by_name, THEMES};
@@ -50,15 +51,28 @@ pub fn render(
                     palette.accent,
                 );
 
-                let pad = ((ui.available_width() - 450.0 - 270.0) * 0.5).max(8.0);
+                let pad = ((ui.available_width() - 450.0 - 306.0) * 0.5).max(8.0);
                 ui.add_space(pad);
-                if let Some(next_idx) =
-                    segmented_nav(ui, palette, Route::LABELS, state.active_route as usize)
-                {
+                if let Some(next_idx) = segmented_nav(
+                    ui,
+                    palette,
+                    Route::LABELS,
+                    state.active_route.nav_index(),
+                ) {
                     messages.push(AppMessage::Navigate(Route::from_index(next_idx)));
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let in_settings = state.active_route == Route::Settings;
+                    if gear_icon_btn(ui, palette, in_settings).clicked() {
+                        let target = if in_settings {
+                            Route::Overview
+                        } else {
+                            Route::Settings
+                        };
+                        messages.push(AppMessage::Navigate(target));
+                    }
+
                     if secondary_pill_btn(ui, palette, "Refresh", true).clicked() {
                         messages.push(AppMessage::RefreshData);
                     }
@@ -177,6 +191,7 @@ pub fn render(
             Route::History => views::history::render(ui, state, palette, &mut messages),
             Route::Profiles => views::profiles::render(ui, state, palette, &mut messages),
             Route::Usage => views::usage::render(ui, state, palette),
+            Route::Settings => views::settings::render(ui, state, palette, &mut messages),
         });
 
     messages

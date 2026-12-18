@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct ChatRow {
@@ -55,6 +57,7 @@ pub struct DbSnapshot {
     pub today_usage: Vec<ModelUsage>,
     pub week_usage: Vec<ModelUsage>,
     pub total_messages_count: i64,
+    pub channel_names: HashMap<String, String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

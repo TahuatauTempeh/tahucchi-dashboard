@@ -144,7 +144,7 @@ pub fn segmented_nav(
     ui: &mut Ui,
     theme: &ThemePalette,
     tabs: &[&str],
-    active_idx: usize,
+    active_idx: Option<usize>,
 ) -> Option<usize> {
     let count = tabs.len().max(1);
     let track_width = 450.0_f32;
@@ -165,23 +165,28 @@ pub fn segmented_nav(
 
     let inner_w = track_rect.width() - pad * 2.0;
     let slot_w = inner_w / count as f32;
-    let anim_x = ui
-        .ctx()
-        .animate_value_with_time(egui::Id::new("pebble_seg_nav_idx"), active_idx as f32, 0.18);
 
-    let ind_x = track_rect.left() + pad + anim_x * slot_w;
-    let ind_rect = Rect::from_min_size(
-        Pos2::new(ind_x, track_rect.top() + pad),
-        Vec2::new(slot_w, track_height - pad * 2.0),
-    );
-    ui.painter()
-        .rect_filled(ind_rect, CornerRadius::same(13), theme.nav_active_bg);
-    ui.painter().rect_stroke(
-        ind_rect,
-        CornerRadius::same(13),
-        Stroke::new(1.0_f32, theme.nav_active_border),
-        StrokeKind::Inside,
-    );
+    if let Some(active) = active_idx {
+        let anim_x = ui.ctx().animate_value_with_time(
+            egui::Id::new("pebble_seg_nav_idx"),
+            active as f32,
+            0.18,
+        );
+
+        let ind_x = track_rect.left() + pad + anim_x * slot_w;
+        let ind_rect = Rect::from_min_size(
+            Pos2::new(ind_x, track_rect.top() + pad),
+            Vec2::new(slot_w, track_height - pad * 2.0),
+        );
+        ui.painter()
+            .rect_filled(ind_rect, CornerRadius::same(13), theme.nav_active_bg);
+        ui.painter().rect_stroke(
+            ind_rect,
+            CornerRadius::same(13),
+            Stroke::new(1.0_f32, theme.nav_active_border),
+            StrokeKind::Inside,
+        );
+    }
 
     let mut clicked = None;
     for (idx, label) in tabs.iter().enumerate() {
@@ -200,7 +205,7 @@ pub fn segmented_nav(
         if resp.clicked() {
             clicked = Some(idx);
         }
-        let fg = if idx == active_idx {
+        let fg = if active_idx == Some(idx) {
             theme.nav_active_fg
         } else if resp.hovered() {
             theme.nav_active_fg.gamma_multiply(0.9)
@@ -221,4 +226,46 @@ pub fn segmented_nav(
     }
 
     clicked
+}
+
+pub fn gear_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Response {
+    let desired = Vec2::new(28.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, fg, border) = if active {
+            (theme.accent, Color32::WHITE, Stroke::NONE)
+        } else if response.hovered() {
+            (
+                theme.btn_sec_hover,
+                theme.btn_sec_fg,
+                Stroke::new(1.0_f32, theme.btn_sec_outline),
+            )
+        } else {
+            (
+                theme.btn_sec_bg,
+                theme.btn_sec_fg,
+                Stroke::new(1.0_f32, theme.btn_sec_outline),
+            )
+        };
+
+        let radius = CornerRadius::same(14);
+        ui.painter().rect_filled(rect, radius, fill);
+        if border != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(rect, radius, border, StrokeKind::Inside);
+        }
+
+        let center = rect.center();
+        for i in 0..8 {
+            let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
+            let (s, c) = angle.sin_cos();
+            let p0 = Pos2::new(center.x + c * 5.0, center.y + s * 5.0);
+            let p1 = Pos2::new(center.x + c * 7.6, center.y + s * 7.6);
+            ui.painter().line_segment([p0, p1], Stroke::new(2.2_f32, fg));
+        }
+        ui.painter()
+            .circle_stroke(center, 5.2, Stroke::new(2.0_f32, fg));
+        ui.painter().circle_filled(center, 2.2, fill);
+    }
+    response.on_hover_text("Settings")
 }

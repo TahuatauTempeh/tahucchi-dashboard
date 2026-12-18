@@ -183,11 +183,19 @@ pub fn render(
                             ui.add_space(10.0);
                             theme.subtle_frame().show(ui, |ui| {
                                 ui.set_width((ui.available_width() - 4.0).max(160.0));
-                                ui.horizontal_top(|ui| {
-                                    ui.vertical(|ui| {
-                                        ui.set_max_width(
-                                            (ui.available_width() - 130.0).max(100.0),
-                                        );
+                                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                                    if primary_pill_btn(
+                                        ui,
+                                        theme,
+                                        "Forgive Grudge",
+                                        state.snapshot.connected,
+                                    )
+                                    .clicked()
+                                    {
+                                        messages.push(AppMessage::ForgiveUser(prof.user_id.clone()));
+                                    }
+                                    ui.add_space(8.0);
+                                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(format!(
@@ -204,23 +212,6 @@ pub fn render(
                                             .wrap(),
                                         );
                                     });
-                                    ui.with_layout(
-                                        Layout::right_to_left(Align::Center),
-                                        |ui| {
-                                            if primary_pill_btn(
-                                                ui,
-                                                theme,
-                                                "Forgive Grudge",
-                                                state.snapshot.connected,
-                                            )
-                                            .clicked()
-                                            {
-                                                messages.push(AppMessage::ForgiveUser(
-                                                    prof.user_id.clone(),
-                                                ));
-                                            }
-                                        },
-                                    );
                                 });
                             });
                         }
@@ -255,37 +246,33 @@ pub fn render(
                                                 ui.set_width(
                                                     (ui.available_width() - 4.0).max(140.0),
                                                 );
-                                                ui.horizontal_top(|ui| {
-                                                    ui.vertical(|ui| {
-                                                        ui.set_max_width(
-                                                            (ui.available_width() - 90.0)
-                                                                .max(100.0),
+                                                ui.with_layout(
+                                                    Layout::right_to_left(Align::Min),
+                                                    |ui| {
+                                                        if secondary_pill_btn(
+                                                            ui,
+                                                            theme,
+                                                            "Remove",
+                                                            state.snapshot.connected,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            messages.push(
+                                                                AppMessage::RemoveTrait {
+                                                                    user_id: prof.user_id.clone(),
+                                                                    trait_index: idx,
+                                                                },
+                                                            );
+                                                        }
+                                                        ui.add_space(8.0);
+                                                        ui.with_layout(
+                                                            Layout::top_down(Align::Min),
+                                                            |ui| {
+                                                                ui.add(egui::Label::new(tr).wrap());
+                                                            },
                                                         );
-                                                        ui.add(egui::Label::new(tr).wrap());
-                                                    });
-                                                    ui.with_layout(
-                                                        Layout::right_to_left(Align::Center),
-                                                        |ui| {
-                                                            if secondary_pill_btn(
-                                                                ui,
-                                                                theme,
-                                                                "Remove",
-                                                                state.snapshot.connected,
-                                                            )
-                                                            .clicked()
-                                                            {
-                                                                messages.push(
-                                                                    AppMessage::RemoveTrait {
-                                                                        user_id: prof
-                                                                            .user_id
-                                                                            .clone(),
-                                                                        trait_index: idx,
-                                                                    },
-                                                                );
-                                                            }
-                                                        },
-                                                    );
-                                                });
+                                                    },
+                                                );
                                             });
                                         ui.add_space(4.0);
                                     }

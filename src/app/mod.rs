@@ -25,8 +25,9 @@ impl TahucchiDashboardApp {
 
         let env_lines = load_env_file(&config.env_path()).unwrap_or_default();
         let db_url = find_env_value(&env_lines, "DATABASE_URL");
+        let discord_token = find_env_value(&env_lines, "DISCORD_TOKEN");
         let sqlite_path = config.sqlite_path();
-        let db = DbWorker::spawn(db_url, sqlite_path);
+        let db = DbWorker::spawn(db_url, sqlite_path, discord_token);
 
         Self {
             state: AppState::new(config, env_lines),
