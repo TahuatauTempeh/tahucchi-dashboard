@@ -10,7 +10,7 @@ Pure Rust (`eframe` / `egui`) native desktop control dashboard (**Tahu**) for **
   - `discord_api.rs` (`fetch_bot_guilds`, `resolve_channel_info`, `resolve_user_profile` + PNG icon/avatar decoding via `image` over TLS using `DISCORD_TOKEN`)
   - `github_service.rs` (`APP_VERSION`, `check_latest_release` against GitHub Releases API, `build_bug_report_url` for GitHub Issues, `open_in_browser`)
   - `music_service.rs` (`MusicPlayer` scanning custom user folders or bundled `assets/music/` and playing background tracks via OS audio player)
-  - `mascot_service.rs` (`load_default_mascot_frames` bundled transparent dancing GIF, `load_mascot_frames`, pure-Rust GIF87a/89a LZW decoder, corner chroma-key background removal, nearest-neighbor pixelation, native file chooser)
+  - `mascot_service.rs` (`load_default_mascot_frames`, `load_mascot_frames`, pure-Rust GIF87a/89a LZW decoder, corner chroma-key background removal, `outline_only_rgba` with adjustable intensity, nearest-neighbor pixelation with configurable pixel grid, native file chooser)
   - `config_service.rs` (`AppConfig` defaulting to `Tahu Cream`, incl. `refresh_interval_secs`, `default_tab`, `fetch_discord_meta`, mascot & music folder settings, `EnvLine`, `.env` parser/writer/upserter with secret masking)
   - `process_service.rs` (`BotRunner` local `bot.py` runner & log ring buffer)
 - `src/app/` — MVU core (`state.rs` with 4 main tabs `Overview | Customize | Servers | Usage` + `Route::Settings`, `CustomizeSection`, `ServerSubView`, `UsageRange`, `UpdateState`, Help/Music/Mascot state, logo/avatar/guild icon texture caches, `message.rs`, `update.rs`, `mod.rs`)

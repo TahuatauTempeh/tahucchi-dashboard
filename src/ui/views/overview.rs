@@ -326,11 +326,16 @@ fn render_mascot_widget(ui: &mut Ui, state: &mut AppState, theme: &ThemePalette)
 
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
         let img_rect = rect.translate(Vec2::new(0.0, -bounce));
+        let tint = if state.config.mascot_outline_only {
+            theme.accent
+        } else {
+            Color32::WHITE
+        };
         ui.painter().image(
             tex.id(),
             img_rect,
             egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
+            tint,
         );
         resp.on_hover_text("Customize in Settings -> Mascot / Dancing Widget");
     } else {

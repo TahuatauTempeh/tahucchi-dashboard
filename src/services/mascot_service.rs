@@ -15,24 +15,32 @@ pub struct MascotFrame {
 }
 
 // Decodes the bundled dancing character GIF shown by default on Overview
-pub fn load_default_mascot_frames(pixelated: bool) -> Result<Vec<MascotFrame>, String> {
+pub fn load_default_mascot_frames(
+    outline_only: bool,
+    outline_intensity: f32,
+    pixelated: bool,
+    pixel_res: usize,
+) -> Result<Vec<MascotFrame>, String> {
     let mut frames = decode_gif_frames(DEFAULT_DANCE_GIF)?;
-    if pixelated {
-        for frame in &mut frames {
-            let (pw, ph, prgba) = pixelate_rgba(frame.width, frame.height, &frame.rgba, 42);
-            frame.width = pw;
-            frame.height = ph;
-            frame.rgba = prgba;
-        }
-    }
+    apply_mascot_effects(
+        &mut frames,
+        false,
+        outline_only,
+        outline_intensity,
+        pixelated,
+        pixel_res,
+    );
     Ok(frames)
 }
 
-// Loads a .gif (animated) or .png (static), with optional auto BG removal and pixelation
+// Loads a .gif (animated) or .png (static), with optional BG removal, outline-only & pixelation
 pub fn load_mascot_frames(
     path: &Path,
     remove_bg: bool,
+    outline_only: bool,
+    outline_intensity: f32,
     pixelated: bool,
+    pixel_res: usize,
 ) -> Result<Vec<MascotFrame>, String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file: {e}"))?;
     let ext = path
@@ -56,21 +64,115 @@ pub fn load_mascot_frames(
         }]
     };
 
+    apply_mascot_effects(
+        &mut frames,
+        remove_bg,
+        outline_only,
+        outline_intensity,
+        pixelated,
+        pixel_res,
+    );
+    Ok(frames)
+}
+
+fn apply_mascot_effects(
+    frames: &mut [MascotFrame],
+    remove_bg: bool,
+    outline_only: bool,
+    outline_intensity: f32,
+    pixelated: bool,
+    pixel_res: usize,
+) {
     if remove_bg {
-        for frame in &mut frames {
+        for frame in frames.iter_mut() {
             remove_background_rgba(frame.width, frame.height, &mut frame.rgba);
         }
     }
     if pixelated {
-        for frame in &mut frames {
-            let (pw, ph, prgba) = pixelate_rgba(frame.width, frame.height, &frame.rgba, 36);
+        for frame in frames.iter_mut() {
+            let (pw, ph, prgba) =
+                pixelate_rgba(frame.width, frame.height, &frame.rgba, pixel_res);
             frame.width = pw;
             frame.height = ph;
             frame.rgba = prgba;
         }
     }
+    if outline_only {
+        for frame in frames.iter_mut() {
+            outline_only_rgba(
+                frame.width,
+                frame.height,
+                &mut frame.rgba,
+                outline_intensity,
+            );
+        }
+    }
+}
 
-    Ok(frames)
+// --- OUTLINE-ONLY EXTRACTOR ---
+// Keeps only dark lineart or strong color/alpha edges as pure white so UI can tint with theme color
+pub fn outline_only_rgba(width: usize, height: usize, rgba: &mut [u8], intensity: f32) {
+    if width == 0 || height == 0 || rgba.len() < width * height * 4 {
+        return;
+    }
+    let t = intensity.clamp(0.10, 1.0);
+    let dark_thresh = 50.0 + t * 145.0;
+    let edge_thresh = 140.0 - t * 100.0;
+    let src = rgba.to_vec();
+
+    let px_at = |x: isize, y: isize| -> (f32, f32, f32, f32) {
+        if x < 0 || y < 0 || (x as usize) >= width || (y as usize) >= height {
+            return (255.0, 255.0, 255.0, 0.0);
+        }
+        let i = ((y as usize) * width + (x as usize)) * 4;
+        (
+            src[i] as f32,
+            src[i + 1] as f32,
+            src[i + 2] as f32,
+            src[i + 3] as f32,
+        )
+    };
+
+    for y in 0..height {
+        for x in 0..width {
+            let i = (y * width + x) * 4;
+            let (r, g, b, a) = (
+                src[i] as f32,
+                src[i + 1] as f32,
+                src[i + 2] as f32,
+                src[i + 3] as f32,
+            );
+            if a <= 32.0 {
+                rgba[i..i + 4].fill(0);
+                continue;
+            }
+
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let ix = x as isize;
+            let iy = y as isize;
+            let neighbors = [
+                px_at(ix - 1, iy),
+                px_at(ix + 1, iy),
+                px_at(ix, iy - 1),
+                px_at(ix, iy + 1),
+            ];
+            let mut max_diff = 0.0_f32;
+            for (nr, ng, nb, na) in neighbors {
+                let d_alpha = (a - na).abs();
+                let d_rgb = ((r - nr).abs() + (g - ng).abs() + (b - nb).abs()) / 3.0;
+                max_diff = max_diff.max(d_alpha.max(d_rgb));
+            }
+
+            if luma <= dark_thresh || max_diff >= edge_thresh {
+                rgba[i] = 255;
+                rgba[i + 1] = 255;
+                rgba[i + 2] = 255;
+                rgba[i + 3] = 255;
+            } else {
+                rgba[i..i + 4].fill(0);
+            }
+        }
+    }
 }
 
 // --- AUTO BACKGROUND REMOVAL ---
@@ -544,7 +646,21 @@ mod tests {
         assert_eq!(frames[0].height, 2);
         assert_eq!(frames[0].rgba.len(), 16);
 
-        let default_frames = load_default_mascot_frames(false).unwrap();
+        let default_frames = load_default_mascot_frames(true, 0.65, true, 42).unwrap();
         assert!(default_frames.len() >= 10);
+    }
+
+    #[test]
+    fn extracts_outline_only_from_filled_shape() {
+        // 3x3 square: dark/edge border around a bright interior center pixel
+        let mut rgba = vec![
+            0, 0, 0, 0,       255, 255, 255, 255,   0, 0, 0, 0,
+            255, 255, 255, 255, 250, 250, 250, 255, 255, 255, 255, 255,
+            0, 0, 0, 0,       255, 255, 255, 255,   0, 0, 0, 0,
+        ];
+        outline_only_rgba(3, 3, &mut rgba, 0.65);
+        // Edge pixels stay opaque white; flat bright interior center (index 4) becomes transparent
+        assert_eq!(rgba[(0 * 3 + 1) * 4 + 3], 255);
+        assert_eq!(rgba[(1 * 3 + 1) * 4 + 3], 0);
     }
 }

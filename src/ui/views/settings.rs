@@ -160,12 +160,52 @@ pub fn render(
                         messages.push(AppMessage::SetMascotRemoveBg(remove_bg));
                     }
 
+                    let mut outline_only = state.config.mascot_outline_only;
+                    if ui
+                        .checkbox(
+                            &mut outline_only,
+                            "Outline-only mode (character silhouette / lineart tinted to theme)",
+                        )
+                        .changed()
+                    {
+                        messages.push(AppMessage::SetMascotOutlineOnly(outline_only));
+                    }
+
+                    if state.config.mascot_outline_only {
+                        let mut intensity = state.config.mascot_outline_intensity;
+                        ui.horizontal(|ui| {
+                            ui.label(format!(
+                                "Outline Intensity ({:.0}%):",
+                                intensity * 100.0
+                            ));
+                            if ui
+                                .add(egui::Slider::new(&mut intensity, 0.10..=1.0).show_value(false))
+                                .changed()
+                            {
+                                messages.push(AppMessage::SetMascotOutlineIntensity(intensity));
+                            }
+                        });
+                    }
+
                     let mut pixelated = state.config.mascot_pixelated;
                     if ui
                         .checkbox(&mut pixelated, "Apply pixelated retro effect")
                         .changed()
                     {
                         messages.push(AppMessage::SetMascotPixelated(pixelated));
+                    }
+
+                    if state.config.mascot_pixelated {
+                        let mut px_res = state.config.mascot_pixel_res;
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Pixel Detail ({px_res}px grid):"));
+                            if ui
+                                .add(egui::Slider::new(&mut px_res, 16..=96).show_value(false))
+                                .changed()
+                            {
+                                messages.push(AppMessage::SetMascotPixelRes(px_res));
+                            }
+                        });
                     }
                 },
             );

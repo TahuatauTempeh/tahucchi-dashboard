@@ -119,8 +119,23 @@ pub fn handle_message(
             let _ = state.config.save();
             reload_mascot_frames(state);
         }
+        AppMessage::SetMascotOutlineOnly(enabled) => {
+            state.config.mascot_outline_only = enabled;
+            let _ = state.config.save();
+            reload_mascot_frames(state);
+        }
+        AppMessage::SetMascotOutlineIntensity(intensity) => {
+            state.config.mascot_outline_intensity = intensity.clamp(0.10, 1.0);
+            let _ = state.config.save();
+            reload_mascot_frames(state);
+        }
         AppMessage::SetMascotPixelated(enabled) => {
             state.config.mascot_pixelated = enabled;
+            let _ = state.config.save();
+            reload_mascot_frames(state);
+        }
+        AppMessage::SetMascotPixelRes(res) => {
+            state.config.mascot_pixel_res = res.clamp(16, 96);
             let _ = state.config.save();
             reload_mascot_frames(state);
         }
@@ -334,12 +349,20 @@ pub fn reload_mascot_frames(state: &mut AppState) {
 
     let path = state.config.mascot_path.trim();
     let res = if path.is_empty() {
-        load_default_mascot_frames(state.config.mascot_pixelated)
+        load_default_mascot_frames(
+            state.config.mascot_outline_only,
+            state.config.mascot_outline_intensity,
+            state.config.mascot_pixelated,
+            state.config.mascot_pixel_res as usize,
+        )
     } else {
         load_mascot_frames(
             Path::new(path),
             state.config.mascot_remove_bg,
+            state.config.mascot_outline_only,
+            state.config.mascot_outline_intensity,
             state.config.mascot_pixelated,
+            state.config.mascot_pixel_res as usize,
         )
     };
 

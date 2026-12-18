@@ -26,6 +26,18 @@ fn default_music_volume() -> f32 {
     0.5
 }
 
+fn default_mascot_outline_only() -> bool {
+    true
+}
+
+fn default_mascot_outline_intensity() -> f32 {
+    0.65
+}
+
+fn default_mascot_pixel_res() -> u32 {
+    42
+}
+
 // --- APP CONFIGURATION ---
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -48,6 +60,12 @@ pub struct AppConfig {
     pub mascot_remove_bg: bool,
     #[serde(default = "default_mascot_pixelated")]
     pub mascot_pixelated: bool,
+    #[serde(default = "default_mascot_outline_only")]
+    pub mascot_outline_only: bool,
+    #[serde(default = "default_mascot_outline_intensity")]
+    pub mascot_outline_intensity: f32,
+    #[serde(default = "default_mascot_pixel_res")]
+    pub mascot_pixel_res: u32,
     #[serde(default)]
     pub music_dir_override: String,
     #[serde(default = "default_music_volume")]
@@ -70,6 +88,9 @@ impl Default for AppConfig {
             mascot_size: default_mascot_size(),
             mascot_remove_bg: false,
             mascot_pixelated: default_mascot_pixelated(),
+            mascot_outline_only: default_mascot_outline_only(),
+            mascot_outline_intensity: default_mascot_outline_intensity(),
+            mascot_pixel_res: default_mascot_pixel_res(),
             music_dir_override: String::new(),
             music_volume: default_music_volume(),
         }
