@@ -1,4 +1,4 @@
-use crate::app::state::Route;
+use crate::app::state::{CustomizeSection, Route, ServerSubView};
 
 #[derive(Clone, Debug)]
 pub enum AppMessage {
@@ -9,6 +9,8 @@ pub enum AppMessage {
     StopBot,
     SetOverviewLogMode(bool),
     ClearLogs,
+    SelectCustomizeSection(CustomizeSection),
+    ToggleSettingsSection(String),
     SetMood(String),
     ApplyAppSettings,
     AutoDetectBotDir,
@@ -20,6 +22,8 @@ pub enum AppMessage {
     ToggleSecrets,
     ReloadEnv,
     SaveEnv,
+    SelectServer(Option<String>),
+    SetServerSubView(ServerSubView),
     SelectChannel(String),
     SelectUser(String),
     ToggleTraitsDropdown,

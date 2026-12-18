@@ -6,7 +6,6 @@ pub mod views;
 
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, Route};
-use crate::services::db_repository::now_epoch;
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
     badge_pill, danger_pill_btn, gear_icon_btn, primary_pill_btn, secondary_pill_btn,
@@ -27,7 +26,7 @@ pub fn render(
 
     let mut messages = Vec::new();
 
-    // 1. Top Pebble Header (Brand left | Centered segmented nav | Theme + Refresh right)
+    // 1. Top Pebble Header (Brand left | Centered segmented nav | Theme + Refresh + Settings right)
     egui::TopBottomPanel::top("pebble_top_header")
         .frame(
             Frame::new()
@@ -51,7 +50,7 @@ pub fn render(
                     palette.accent,
                 );
 
-                let pad = ((ui.available_width() - 450.0 - 306.0) * 0.5).max(8.0);
+                let pad = ((ui.available_width() - 390.0 - 306.0) * 0.5).max(8.0);
                 ui.add_space(pad);
                 if let Some(next_idx) = segmented_nav(
                     ui,
@@ -79,9 +78,7 @@ pub fn render(
 
                     let current_name = state.config.theme.clone();
                     egui::ComboBox::from_id_salt("pebble_theme_select")
-                        .selected_text(
-                            RichText::new(&current_name).color(palette.btn_sec_fg),
-                        )
+                        .selected_text(RichText::new(&current_name).color(palette.btn_sec_fg))
                         .width(136.0)
                         .show_ui(ui, |ui| {
                             for candidate in THEMES {
@@ -102,7 +99,7 @@ pub fn render(
             });
         });
 
-    // 2. Sub-header Status & Local Runner Strip
+    // 2. Clean Sub-header Strip (Status feedback left | Local Bot Runner right)
     egui::TopBottomPanel::top("pebble_sub_header")
         .frame(
             Frame::new()
@@ -112,50 +109,6 @@ pub fn render(
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                let db_color = if state.snapshot.connected {
-                    palette.success
-                } else {
-                    palette.danger
-                };
-                badge_pill(
-                    ui,
-                    &state.snapshot.backend_label,
-                    palette.bg_card,
-                    db_color,
-                    db_color,
-                );
-
-                let hb_fresh = (now_epoch() - state.snapshot.bot_heartbeat_at) < 150.0;
-                let (bot_status_label, bot_status_color) = if is_running {
-                    ("Local Mac: Running", palette.success)
-                } else if hb_fresh && state.snapshot.bot_host == "wispbyte" {
-                    ("Wispbyte: Online", palette.success)
-                } else if hb_fresh && state.snapshot.bot_host == "local-mac" {
-                    ("Local Mac: Online", palette.success)
-                } else {
-                    ("Bot: Offline / Idle", palette.text_secondary)
-                };
-                badge_pill(
-                    ui,
-                    bot_status_label,
-                    palette.bg_card,
-                    bot_status_color,
-                    bot_status_color,
-                );
-
-                let mood_text = if state.snapshot.mood.is_empty() {
-                    "mood: —".to_string()
-                } else {
-                    format!("mood: {}", state.snapshot.mood)
-                };
-                badge_pill(
-                    ui,
-                    &mood_text,
-                    palette.bg_card,
-                    palette.accent,
-                    palette.border,
-                );
-
                 if let Some((ok, msg, _)) = &state.status_banner {
                     let color = if *ok { palette.success } else { palette.danger };
                     ui.label(RichText::new(msg).color(color).strong());
@@ -188,8 +141,7 @@ pub fn render(
         .show(ctx, |ui| match state.active_route {
             Route::Overview => views::overview::render(ui, state, runner, palette, &mut messages),
             Route::Customize => views::customize::render(ui, state, palette, &mut messages),
-            Route::History => views::history::render(ui, state, palette, &mut messages),
-            Route::Profiles => views::profiles::render(ui, state, palette, &mut messages),
+            Route::Servers => views::servers::render(ui, state, palette, &mut messages),
             Route::Usage => views::usage::render(ui, state, palette),
             Route::Settings => views::settings::render(ui, state, palette, &mut messages),
         });

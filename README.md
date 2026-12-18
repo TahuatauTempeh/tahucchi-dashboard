@@ -10,11 +10,11 @@ A pure **Rust** (`eframe` / `egui`) native desktop control dashboard for [**Tahu
 
 ## Features
 
-- **Overview & Live Runner:** Mood, Today's Tokens, Saved Messages, and Tracked Users KPI cards + `Start Bot` / `Stop Bot` local runner with color-coded live logs.
-- **Customize & Masked `.env` Editor:** Override Tahucchi's live mood (`chill`, `sleepy`, `playful`, `annoyed`, `sad`, `warm`) across Supabase/SQLite and edit `.env` keys safely with secret masking.
-- **History:** Browse & search saved Discord and Minecraft conversations per channel.
-- **Profiles & Grudges:** Inspect/edit remembered user traits and clear silent-treatment grudges with 1 click.
+- **Overview & Live Runner:** Mood, Today's Tokens, Saved Messages, and Tracked Users KPI cards + `Start Local Bot` / `Stop Local Bot` runner with color-coded live logs.
+- **Customize (Sidebar):** Clean split sections for Live Mood Override, AI Brain & Model presets (`BRAIN_MODE`, `GROQ_MODEL`, `MC_GROQ_MODEL`, `OPENROUTER_MODEL`), and Voice & Minecraft integration toggles.
+- **Servers (History & Users):** Pick a Discord server (or Minecraft & Local workspace) first, then switch between `#channel` message history or Discord-enriched user profiles (avatars, short descriptions, grudges, and collapsible Traits dropdown).
 - **Usage & Credits:** Track daily quota progress, total tokens, requests, and `429` rate-limit hits per AI model.
+- **Settings (⚙):** Collapsible dropdowns for Appearance & Theme, Sync & Startup, Bot Folder & Token Quota, and masked Secrets & `.env` editing.
 
 ## Building from Source (Optional)
 

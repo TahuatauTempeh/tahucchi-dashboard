@@ -1,4 +1,4 @@
-use crate::domain::DiscordUserMeta;
+use crate::domain::{DiscordGuild, DiscordUserMeta};
 use image::ImageFormat;
 use native_tls::TlsConnector;
 use serde_json::Value;
@@ -54,8 +54,14 @@ fn parse_http_body(raw: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// Resolve a Discord numeric channel ID to `#channel-name` or `DM: @user` using the Bot token.
-pub fn resolve_channel_name(bot_token: &str, channel_id: &str) -> Option<String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedChannel {
+    pub name: String,
+    pub guild_id: Option<String>,
+}
+
+/// Resolve a Discord numeric channel ID to `#channel-name` / `DM: @user` and its optional `guild_id`.
+pub fn resolve_channel_info(bot_token: &str, channel_id: &str) -> Option<ResolvedChannel> {
     let token = bot_token.trim();
     if token.is_empty() || channel_id.is_empty() || !channel_id.bytes().all(|b| b.is_ascii_digit())
     {
@@ -67,7 +73,7 @@ pub fn resolve_channel_name(bot_token: &str, channel_id: &str) -> Option<String>
         Some(token),
     )?;
     let body_str = std::str::from_utf8(&body).ok()?;
-    parse_channel_name_json(body_str)
+    parse_channel_info_json(body_str)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +83,60 @@ pub struct ParsedDiscordUser {
     pub is_bot: bool,
     pub accent_color: Option<[u8; 3]>,
     pub avatar_hash: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedGuild {
+    pub guild_id: String,
+    pub name: String,
+    pub icon_hash: Option<String>,
+}
+
+/// Fetch all Discord guilds/servers the bot belongs to, plus their icon PNGs and cached member IDs.
+pub fn fetch_bot_guilds(bot_token: &str) -> Vec<DiscordGuild> {
+    let token = bot_token.trim();
+    if token.is_empty() {
+        return Vec::new();
+    }
+
+    let Some(body) = https_get("discord.com", "/api/v10/users/@me/guilds", Some(token)) else {
+        return Vec::new();
+    };
+    let Ok(body_str) = std::str::from_utf8(&body) else {
+        return Vec::new();
+    };
+
+    let parsed = parse_guilds_json(body_str);
+    let mut out = Vec::with_capacity(parsed.len());
+    for g in parsed {
+        let icon_rgba = g.icon_hash.as_deref().and_then(|hash| {
+            let png = https_get(
+                "cdn.discordapp.com",
+                &format!("/icons/{}/{hash}.png?size=128", g.guild_id),
+                None,
+            )?;
+            let img = image::load_from_memory_with_format(&png, ImageFormat::Png).ok()?;
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            Some((w as usize, h as usize, rgba.into_raw()))
+        });
+
+        let member_ids = https_get(
+            "discord.com",
+            &format!("/api/v10/guilds/{}/members?limit=100", g.guild_id),
+            Some(token),
+        )
+        .and_then(|bytes| std::str::from_utf8(&bytes).ok().map(parse_guild_member_ids_json))
+        .unwrap_or_default();
+
+        out.push(DiscordGuild {
+            guild_id: g.guild_id,
+            name: g.name,
+            icon_rgba,
+            member_ids,
+        });
+    }
+    out
 }
 
 /// Fetch a Discord user's display name, handle, accent color, and 128px PNG avatar using the Bot token.
@@ -144,12 +204,22 @@ pub fn decode_chunked(mut data: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn parse_channel_name_json(json_str: &str) -> Option<String> {
+pub fn parse_channel_info_json(json_str: &str) -> Option<ResolvedChannel> {
     let v: Value = serde_json::from_str(json_str).ok()?;
+    let guild_id = v
+        .get("guild_id")
+        .and_then(|g| g.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+
     if let Some(name) = v.get("name").and_then(|n| n.as_str()) {
         let trimmed = name.trim();
         if !trimmed.is_empty() {
-            return Some(format!("#{trimmed}"));
+            return Some(ResolvedChannel {
+                name: format!("#{trimmed}"),
+                guild_id,
+            });
         }
     }
     if let Some(user) = v
@@ -161,10 +231,68 @@ pub fn parse_channel_name_json(json_str: &str) -> Option<String> {
     {
         let trimmed = user.trim();
         if !trimmed.is_empty() {
-            return Some(format!("DM: @{trimmed}"));
+            return Some(ResolvedChannel {
+                name: format!("DM: @{trimmed}"),
+                guild_id,
+            });
         }
     }
     None
+}
+
+pub fn parse_guilds_json(json_str: &str) -> Vec<ParsedGuild> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json_str) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(guild_id) = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(name) = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let icon_hash = item
+            .get("icon")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+
+        out.push(ParsedGuild {
+            guild_id: guild_id.to_string(),
+            name: name.to_string(),
+            icon_hash,
+        });
+    }
+    out
+}
+
+pub fn parse_guild_member_ids_json(json_str: &str) -> Vec<String> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json_str) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter_map(|item| {
+            item.get("user")
+                .and_then(|u| u.get("id"))
+                .and_then(|id| id.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+        })
+        .collect()
 }
 
 pub fn parse_user_meta_json(json_str: &str) -> Option<ParsedDiscordUser> {
@@ -210,13 +338,38 @@ mod tests {
     #[test]
     fn parses_guild_and_dm_channel_json() {
         assert_eq!(
-            parse_channel_name_json(r#"{"id":"123","type":0,"name":"bots-living-room"}"#),
-            Some("#bots-living-room".to_string())
+            parse_channel_info_json(
+                r#"{"id":"123","type":0,"guild_id":"999","name":"bots-living-room"}"#
+            ),
+            Some(ResolvedChannel {
+                name: "#bots-living-room".to_string(),
+                guild_id: Some("999".to_string()),
+            })
         );
         assert_eq!(
-            parse_channel_name_json(r#"{"id":"456","type":1,"recipients":[{"username":"kouooo"}]}"#),
-            Some("DM: @kouooo".to_string())
+            parse_channel_info_json(r#"{"id":"456","type":1,"recipients":[{"username":"kouooo"}]}"#),
+            Some(ResolvedChannel {
+                name: "DM: @kouooo".to_string(),
+                guild_id: None,
+            })
         );
+    }
+
+    #[test]
+    fn parses_guilds_and_member_ids_json() {
+        let guilds = parse_guilds_json(
+            r#"[{"id":"111","name":"Twilight","icon":"ico_1"},{"id":"222","name":"Dev","icon":null}]"#,
+        );
+        assert_eq!(guilds.len(), 2);
+        assert_eq!(guilds[0].guild_id, "111");
+        assert_eq!(guilds[0].name, "Twilight");
+        assert_eq!(guilds[0].icon_hash.as_deref(), Some("ico_1"));
+        assert_eq!(guilds[1].icon_hash, None);
+
+        let members = parse_guild_member_ids_json(
+            r#"[{"user":{"id":"10"}},{"user":{"id":"20"}}]"#,
+        );
+        assert_eq!(members, vec!["10".to_string(), "20".to_string()]);
     }
 
     #[test]
@@ -224,7 +377,13 @@ mod tests {
         let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n12\r\n{\"name\":\"general\"}\r\n0\r\n\r\n";
         let body = parse_http_body(raw).unwrap();
         let text = std::str::from_utf8(&body).unwrap();
-        assert_eq!(parse_channel_name_json(text), Some("#general".to_string()));
+        assert_eq!(
+            parse_channel_info_json(text),
+            Some(ResolvedChannel {
+                name: "#general".to_string(),
+                guild_id: None,
+            })
+        );
     }
 
     #[test]

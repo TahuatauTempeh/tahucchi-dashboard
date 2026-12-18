@@ -39,6 +39,22 @@ pub fn handle_message(
         AppMessage::ClearLogs => {
             runner.clear_logs();
         }
+        AppMessage::SelectCustomizeSection(section) => {
+            state.customize_section = section;
+        }
+        AppMessage::ToggleSettingsSection(key) => {
+            if !state.settings_expanded.remove(&key) {
+                state.settings_expanded.insert(key);
+            }
+        }
+        AppMessage::SelectServer(server_id) => {
+            state.selected_server_id = server_id;
+            state.selected_channel = None;
+            state.selected_user_id = None;
+        }
+        AppMessage::SetServerSubView(view) => {
+            state.server_sub_view = view;
+        }
         AppMessage::SetMood(mood) => {
             db.send(DbCommand::SetMood(mood));
         }

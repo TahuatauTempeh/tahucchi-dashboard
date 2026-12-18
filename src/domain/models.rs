@@ -52,6 +52,14 @@ pub struct DiscordUserMeta {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct DiscordGuild {
+    pub guild_id: String,
+    pub name: String,
+    pub icon_rgba: Option<(usize, usize, Vec<u8>)>,
+    pub member_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct DbSnapshot {
     pub connected: bool,
     pub backend_label: String,
@@ -67,7 +75,9 @@ pub struct DbSnapshot {
     pub week_usage: Vec<ModelUsage>,
     pub total_messages_count: i64,
     pub channel_names: HashMap<String, String>,
+    pub channel_guilds: HashMap<String, String>,
     pub discord_users: HashMap<String, DiscordUserMeta>,
+    pub guilds: Vec<DiscordGuild>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

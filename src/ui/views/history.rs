@@ -7,16 +7,22 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea,
     Stroke, TextEdit, Ui,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-pub fn render(
+pub fn render_filtered(
     ui: &mut Ui,
     state: &mut AppState,
     theme: &ThemePalette,
     messages: &mut Vec<AppMessage>,
+    channel_filter: Option<&HashSet<String>>,
 ) {
     let mut by_channel: BTreeMap<String, Vec<&ChatRow>> = BTreeMap::new();
     for msg in &state.snapshot.messages {
+        if let Some(allowed) = channel_filter {
+            if !allowed.contains(&msg.channel_id) {
+                continue;
+            }
+        }
         by_channel
             .entry(msg.channel_id.clone())
             .or_default()

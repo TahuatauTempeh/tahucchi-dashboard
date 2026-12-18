@@ -3,7 +3,10 @@ use crate::app::state::{AppState, Route};
 use crate::services::config_service::EnvLine;
 use crate::ui::components::{badge_pill, primary_pill_btn, secondary_pill_btn};
 use crate::ui::theme::{ThemePalette, THEMES};
-use eframe::egui::{self, Align, FontId, Layout, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{
+    self, Align, CornerRadius, FontId, Layout, RichText, ScrollArea, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, Vec2,
+};
 
 const REFRESH_OPTIONS: &[(u64, &str)] = &[
     (5, "5s"),
@@ -19,223 +22,338 @@ pub fn render(
     theme: &ThemePalette,
     messages: &mut Vec<AppMessage>,
 ) {
-    ScrollArea::vertical().show(ui, |ui| {
-        ui.set_width(ui.available_width().max(260.0));
+    ScrollArea::vertical()
+        .id_salt("settings_main_scroll")
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width().max(260.0));
 
-        // 1. Dashboard Preferences
-        theme.card_frame().show(ui, |ui| {
-            ui.set_width((ui.available_width() - 4.0).max(200.0));
             ui.label(
-                RichText::new("Dashboard Preferences")
-                    .font(FontId::proportional(14.0))
+                RichText::new("Settings")
+                    .font(FontId::proportional(16.0))
                     .strong(),
             );
-            ui.add_space(8.0);
-
             ui.label(
-                RichText::new("Theme")
+                RichText::new("Click any section below to inspect or edit.")
                     .font(FontId::proportional(12.0))
                     .color(theme.text_secondary),
             );
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                for candidate in THEMES {
-                    let selected = state.config.theme == candidate.name;
-                    let resp = if selected {
-                        primary_pill_btn(ui, theme, candidate.name, true)
-                    } else {
-                        secondary_pill_btn(ui, theme, candidate.name, true)
-                    };
-                    if resp.clicked() {
-                        messages.push(AppMessage::SelectTheme(candidate.name.to_string()));
-                    }
-                }
-            });
-
             ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Auto-Refresh Interval:");
-                for (secs, lbl) in REFRESH_OPTIONS {
-                    let active = state.config.refresh_interval_secs == *secs;
-                    let resp = if active {
-                        primary_pill_btn(ui, theme, lbl, true)
-                    } else {
-                        secondary_pill_btn(ui, theme, lbl, true)
-                    };
-                    if resp.clicked() {
-                        messages.push(AppMessage::SetRefreshInterval(*secs));
-                    }
-                }
-            });
 
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Default Startup Tab:");
-                let mut current_tab = state.config.default_tab.clone();
-                egui::ComboBox::from_id_salt("settings_default_tab_select")
-                    .selected_text(RichText::new(&current_tab).color(theme.btn_sec_fg))
-                    .show_ui(ui, |ui| {
-                        for tab in Route::LABELS {
-                            let selected = current_tab == *tab;
-                            if ui.selectable_label(selected, *tab).clicked() {
-                                current_tab = (*tab).to_string();
-                                messages.push(AppMessage::SetDefaultTab((*tab).to_string()));
+            // 1. Appearance & Theme (Collapsed by default)
+            let theme_hint = state.config.theme.clone();
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("appearance"),
+                "appearance",
+                "Appearance & Theme",
+                &theme_hint,
+                theme,
+                messages,
+                |ui, messages| {
+                    ui.horizontal_wrapped(|ui| {
+                        for candidate in THEMES {
+                            let selected = state.config.theme == candidate.name;
+                            let resp = if selected {
+                                primary_pill_btn(ui, theme, candidate.name, true)
+                            } else {
+                                secondary_pill_btn(ui, theme, candidate.name, true)
+                            };
+                            if resp.clicked() {
+                                messages.push(AppMessage::SelectTheme(candidate.name.to_string()));
                             }
                         }
                     });
-            });
-
-            ui.add_space(8.0);
-            let mut fetch_meta = state.config.fetch_discord_meta;
-            if ui
-                .checkbox(
-                    &mut fetch_meta,
-                    "Fetch Discord avatars, profile details & #channel names (uses Bot token)",
-                )
-                .changed()
-            {
-                messages.push(AppMessage::SetFetchDiscordMeta(fetch_meta));
-            }
-        });
-
-        ui.add_space(12.0);
-
-        // 2. Bot Folder & Daily Token Target
-        theme.card_frame().show(ui, |ui| {
-            ui.set_width((ui.available_width() - 4.0).max(200.0));
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new("Bot Folder & Daily Token Target")
-                        .font(FontId::proportional(14.0))
-                        .strong(),
-                );
-                badge_pill(
-                    ui,
-                    &state.snapshot.backend_label,
-                    theme.bg_subtle,
-                    if state.snapshot.connected {
-                        theme.success
-                    } else {
-                        theme.danger
-                    },
-                    theme.border,
-                );
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label("Tahucchi Folder:");
-                let dir_w = (ui.available_width() - 120.0).max(140.0);
-                ui.add(TextEdit::singleline(&mut state.dir_input).desired_width(dir_w));
-                if secondary_pill_btn(ui, theme, "Auto-Detect", true).clicked() {
-                    messages.push(AppMessage::AutoDetectBotDir);
-                }
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Daily Token Target:");
-                ui.add(TextEdit::singleline(&mut state.budget_input).desired_width(140.0));
-                if primary_pill_btn(ui, theme, "Apply & Reconnect", true).clicked() {
-                    messages.push(AppMessage::ApplyAppSettings);
-                }
-            });
-        });
-
-        ui.add_space(12.0);
-
-        // 3. Secrets & .env Configuration
-        theme.card_frame().show(ui, |ui| {
-            ui.set_width((ui.available_width() - 4.0).max(200.0));
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Secrets & .env Configuration")
-                        .font(FontId::proportional(14.0))
-                        .strong(),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary_pill_btn(ui, theme, "Save .env", true).clicked() {
-                        messages.push(AppMessage::SaveEnv);
-                    }
-                    if secondary_pill_btn(ui, theme, "Reload", true).clicked() {
-                        messages.push(AppMessage::ReloadEnv);
-                    }
-                    let toggle_label = if state.show_secrets {
-                        "Hide Secrets"
-                    } else {
-                        "Show Secrets"
-                    };
-                    if secondary_pill_btn(ui, theme, toggle_label, true).clicked() {
-                        messages.push(AppMessage::ToggleSecrets);
-                    }
-                });
-            });
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!("File: {}", state.config.env_path().display()))
-                        .font(FontId::proportional(12.0))
-                        .color(theme.text_secondary),
-                )
-                .wrap(),
+                },
             );
+
             ui.add_space(8.0);
 
-            if state.env_lines.is_empty() {
-                ui.label(
-                    RichText::new("No .env entries found in the selected Tahucchi folder.")
-                        .color(theme.text_secondary),
-                );
+            // 2. Sync & Startup (Collapsed by default)
+            let refresh_lbl = if state.config.refresh_interval_secs == 0 {
+                "Manual".to_string()
             } else {
-                for (idx, line) in state.env_lines.iter_mut().enumerate() {
-                    if let EnvLine::Entry(entry) = line {
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(
-                                egui::Vec2::new(200.0, 24.0),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(&entry.key)
-                                            .monospace()
-                                            .strong()
-                                            .color(theme.text_primary),
-                                    );
-                                },
-                            );
-                            let masked = entry.is_secret && !state.show_secrets;
-                            ui.add(
-                                TextEdit::singleline(&mut entry.value)
-                                    .id_salt(("env_val", idx))
-                                    .password(masked)
-                                    .desired_width((ui.available_width() - 10.0).max(120.0)),
-                            );
-                        });
-                        ui.add_space(3.0);
+                format!("Every {}s", state.config.refresh_interval_secs)
+            };
+            let sync_hint = format!("{refresh_lbl}  •  Start: {}", state.config.default_tab);
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("sync"),
+                "sync",
+                "Sync & Startup",
+                &sync_hint,
+                theme,
+                messages,
+                |ui, messages| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Auto-Refresh Interval:");
+                        for (secs, lbl) in REFRESH_OPTIONS {
+                            let active = state.config.refresh_interval_secs == *secs;
+                            let resp = if active {
+                                primary_pill_btn(ui, theme, lbl, true)
+                            } else {
+                                secondary_pill_btn(ui, theme, lbl, true)
+                            };
+                            if resp.clicked() {
+                                messages.push(AppMessage::SetRefreshInterval(*secs));
+                            }
+                        }
+                    });
+
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Default Startup Tab:");
+                        let mut current_tab = state.config.default_tab.clone();
+                        egui::ComboBox::from_id_salt("settings_default_tab_select")
+                            .selected_text(RichText::new(&current_tab).color(theme.btn_sec_fg))
+                            .show_ui(ui, |ui| {
+                                for tab in Route::LABELS {
+                                    let selected = current_tab == *tab;
+                                    if ui.selectable_label(selected, *tab).clicked() {
+                                        current_tab = (*tab).to_string();
+                                        messages.push(AppMessage::SetDefaultTab((*tab).to_string()));
+                                    }
+                                }
+                            });
+                    });
+
+                    ui.add_space(8.0);
+                    let mut fetch_meta = state.config.fetch_discord_meta;
+                    if ui
+                        .checkbox(
+                            &mut fetch_meta,
+                            "Fetch Discord servers, avatars & #channel names (uses Bot token)",
+                        )
+                        .changed()
+                    {
+                        messages.push(AppMessage::SetFetchDiscordMeta(fetch_meta));
                     }
-                }
+                },
+            );
+
+            ui.add_space(8.0);
+
+            // 3. Bot Folder & Token Quota (Collapsed by default)
+            let backend_hint = state.snapshot.backend_label.clone();
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("paths"),
+                "paths",
+                "Bot Folder & Token Quota",
+                &backend_hint,
+                theme,
+                messages,
+                |ui, messages| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Database Status:");
+                        badge_pill(
+                            ui,
+                            &state.snapshot.backend_label,
+                            theme.bg_card,
+                            if state.snapshot.connected {
+                                theme.success
+                            } else {
+                                theme.danger
+                            },
+                            theme.border,
+                        );
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Tahucchi Folder:");
+                        let dir_w = (ui.available_width() - 120.0).max(140.0);
+                        ui.add(TextEdit::singleline(&mut state.dir_input).desired_width(dir_w));
+                        if secondary_pill_btn(ui, theme, "Auto-Detect", true).clicked() {
+                            messages.push(AppMessage::AutoDetectBotDir);
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Daily Token Target:");
+                        ui.add(TextEdit::singleline(&mut state.budget_input).desired_width(140.0));
+                        if primary_pill_btn(ui, theme, "Apply & Reconnect", true).clicked() {
+                            messages.push(AppMessage::ApplyAppSettings);
+                        }
+                    });
+                },
+            );
+
+            ui.add_space(8.0);
+
+            // 4. Secrets & .env Configuration (Collapsed by default)
+            let secrets_hint = if state.show_secrets {
+                "Secrets Visible"
+            } else {
+                "Secrets Hidden"
+            };
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("secrets"),
+                "secrets",
+                "Secrets & .env Configuration",
+                secrets_hint,
+                theme,
+                messages,
+                |ui, messages| {
+                    ui.horizontal_wrapped(|ui| {
+                        let toggle_label = if state.show_secrets {
+                            "Hide Secrets"
+                        } else {
+                            "Show Secrets"
+                        };
+                        if secondary_pill_btn(ui, theme, toggle_label, true).clicked() {
+                            messages.push(AppMessage::ToggleSecrets);
+                        }
+                        if secondary_pill_btn(ui, theme, "Reload", true).clicked() {
+                            messages.push(AppMessage::ReloadEnv);
+                        }
+                        if primary_pill_btn(ui, theme, "Save .env", true).clicked() {
+                            messages.push(AppMessage::SaveEnv);
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("File: {}", state.config.env_path().display()))
+                                .font(FontId::proportional(11.5))
+                                .color(theme.text_secondary),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(8.0);
+
+                    if state.env_lines.is_empty() {
+                        ui.label(
+                            RichText::new("No .env entries found in the selected Tahucchi folder.")
+                                .color(theme.text_secondary),
+                        );
+                    } else {
+                        for (idx, line) in state.env_lines.iter_mut().enumerate() {
+                            if let EnvLine::Entry(entry) = line {
+                                ui.horizontal(|ui| {
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(200.0, 24.0),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(&entry.key)
+                                                    .monospace()
+                                                    .strong()
+                                                    .color(theme.text_primary),
+                                            );
+                                        },
+                                    );
+                                    let masked = entry.is_secret && !state.show_secrets;
+                                    ui.add(
+                                        TextEdit::singleline(&mut entry.value)
+                                            .id_salt(("env_val", idx))
+                                            .password(masked)
+                                            .desired_width(
+                                                (ui.available_width() - 10.0).max(120.0),
+                                            ),
+                                    );
+                                });
+                                ui.add_space(3.0);
+                            }
+                        }
+                    }
+
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("Add New .env Entry")
+                            .font(FontId::proportional(12.5))
+                            .strong(),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut state.new_env_key)
+                                .hint_text("KEY_NAME")
+                                .desired_width(180.0),
+                        );
+                        let val_w = (ui.available_width() - 96.0).max(140.0);
+                        ui.add(
+                            TextEdit::singleline(&mut state.new_env_val)
+                                .hint_text("value")
+                                .desired_width(val_w),
+                        );
+                        let can_add = !state.new_env_key.trim().is_empty();
+                        if secondary_pill_btn(ui, theme, "Add", can_add).clicked() {
+                            messages.push(AppMessage::AddEnvEntry);
+                        }
+                    });
+                },
+            );
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_dropdown_section(
+    ui: &mut Ui,
+    expanded: bool,
+    section_key: &str,
+    title: &str,
+    hint: &str,
+    theme: &ThemePalette,
+    messages: &mut Vec<AppMessage>,
+    body: impl FnOnce(&mut Ui, &mut Vec<AppMessage>),
+) {
+    theme.card_frame().show(ui, |ui| {
+        ui.set_width((ui.available_width() - 4.0).max(200.0));
+        ui.vertical(|ui| {
+            let hdr_w = ui.available_width().max(160.0);
+            let (hdr_rect, hdr_resp) = ui.allocate_exact_size(Vec2::new(hdr_w, 34.0), Sense::click());
+            let fill = if expanded {
+                theme.select_bg
+            } else if hdr_resp.hovered() {
+                theme.bg_subtle
+            } else {
+                theme.bg_card
+            };
+            let stroke = if expanded {
+                Stroke::new(1.0_f32, theme.accent)
+            } else {
+                Stroke::new(1.0_f32, theme.border)
+            };
+            ui.painter()
+                .rect_filled(hdr_rect, CornerRadius::same(8), fill);
+            ui.painter()
+                .rect_stroke(hdr_rect, CornerRadius::same(8), stroke, StrokeKind::Inside);
+
+            let arrow = if expanded { "v" } else { ">" };
+            let inner = hdr_rect.shrink2(Vec2::new(10.0, 4.0));
+            ui.allocate_new_ui(
+                egui::UiBuilder::new()
+                    .max_rect(inner)
+                    .layout(Layout::left_to_right(Align::Center)),
+                |ui| {
+                    ui.label(
+                        RichText::new(format!("[{arrow}] {title}"))
+                            .font(FontId::proportional(13.5))
+                            .strong()
+                            .color(if expanded {
+                                theme.accent
+                            } else {
+                                theme.text_primary
+                            }),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(hint)
+                                .font(FontId::proportional(11.5))
+                                .color(theme.text_secondary),
+                        );
+                    });
+                },
+            );
+
+            if hdr_resp.clicked() {
+                messages.push(AppMessage::ToggleSettingsSection(section_key.to_string()));
             }
 
-            ui.add_space(10.0);
-            ui.label(
-                RichText::new("Add New .env Entry")
-                    .font(FontId::proportional(12.5))
-                    .strong(),
-            );
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut state.new_env_key)
-                        .hint_text("KEY_NAME")
-                        .desired_width(180.0),
-                );
-                let val_w = (ui.available_width() - 96.0).max(140.0);
-                ui.add(
-                    TextEdit::singleline(&mut state.new_env_val)
-                        .hint_text("value")
-                        .desired_width(val_w),
-                );
-                let can_add = !state.new_env_key.trim().is_empty();
-                if secondary_pill_btn(ui, theme, "Add", can_add).clicked() {
-                    messages.push(AppMessage::AddEnvEntry);
-                }
-            });
+            if expanded {
+                ui.add_space(10.0);
+                body(ui, messages);
+            }
         });
     });
 }

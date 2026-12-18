@@ -1,5 +1,9 @@
-use crate::domain::{ChatRow, DbSnapshot, DiscordUserMeta, McWorld, ModelUsage, UserProfile};
-use crate::services::discord_api::{resolve_channel_name, resolve_user_profile};
+use crate::domain::{
+    ChatRow, DbSnapshot, DiscordGuild, DiscordUserMeta, McWorld, ModelUsage, UserProfile,
+};
+use crate::services::discord_api::{
+    fetch_bot_guilds, resolve_channel_info, resolve_user_profile, ResolvedChannel,
+};
 use chrono::Local;
 use native_tls::TlsConnector;
 use postgres::{Client, NoTls};
@@ -377,8 +381,9 @@ impl DbWorker {
             let mut sq_path = sqlite_path;
             let mut dc_token = discord_token;
             let mut fetch_meta = fetch_discord_meta;
-            let mut channel_cache: HashMap<String, Option<String>> = HashMap::new();
+            let mut channel_cache: HashMap<String, Option<ResolvedChannel>> = HashMap::new();
             let mut user_cache: HashMap<String, Option<DiscordUserMeta>> = HashMap::new();
+            let mut guild_cache: Option<Vec<DiscordGuild>> = None;
             let mut repo = connect_repository(&db_url, &sq_path, &evt_tx);
             let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
             enrich_discord_metadata(
@@ -387,6 +392,7 @@ impl DbWorker {
                 fetch_meta,
                 &mut channel_cache,
                 &mut user_cache,
+                &mut guild_cache,
             );
             let _ = evt_tx.send(DbEvent::Snapshot(snap));
 
@@ -401,6 +407,7 @@ impl DbWorker {
                         if discord_token != dc_token {
                             channel_cache.clear();
                             user_cache.clear();
+                            guild_cache = None;
                         }
                         db_url = database_url;
                         sq_path = sqlite_path;
@@ -414,6 +421,7 @@ impl DbWorker {
                             fetch_meta,
                             &mut channel_cache,
                             &mut user_cache,
+                            &mut guild_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -428,6 +436,7 @@ impl DbWorker {
                             fetch_meta,
                             &mut channel_cache,
                             &mut user_cache,
+                            &mut guild_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -448,6 +457,7 @@ impl DbWorker {
                             fetch_meta,
                             &mut channel_cache,
                             &mut user_cache,
+                            &mut guild_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -467,6 +477,7 @@ impl DbWorker {
                             fetch_meta,
                             &mut channel_cache,
                             &mut user_cache,
+                            &mut guild_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -486,6 +497,7 @@ impl DbWorker {
                             fetch_meta,
                             &mut channel_cache,
                             &mut user_cache,
+                            &mut guild_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -513,8 +525,9 @@ fn enrich_discord_metadata(
     snap: &mut DbSnapshot,
     discord_token: &Option<String>,
     fetch_meta: bool,
-    channel_cache: &mut HashMap<String, Option<String>>,
+    channel_cache: &mut HashMap<String, Option<ResolvedChannel>>,
     user_cache: &mut HashMap<String, Option<DiscordUserMeta>>,
+    guild_cache: &mut Option<Vec<DiscordGuild>>,
 ) {
     for world in &snap.worlds {
         let key = format!("mc:{}", world.world_id);
@@ -530,6 +543,13 @@ fn enrich_discord_metadata(
         return;
     };
 
+    if guild_cache.is_none() {
+        *guild_cache = Some(fetch_bot_guilds(token));
+    }
+    if let Some(guilds) = guild_cache {
+        snap.guilds = guilds.clone();
+    }
+
     let mut seen_channels = Vec::new();
     for msg in &snap.messages {
         let ch = &msg.channel_id;
@@ -541,11 +561,14 @@ fn enrich_discord_metadata(
 
     for ch in seen_channels {
         if !channel_cache.contains_key(&ch) {
-            let resolved = resolve_channel_name(token, &ch);
+            let resolved = resolve_channel_info(token, &ch);
             channel_cache.insert(ch.clone(), resolved);
         }
-        if let Some(Some(name)) = channel_cache.get(&ch) {
-            snap.channel_names.insert(ch, name.clone());
+        if let Some(Some(info)) = channel_cache.get(&ch) {
+            snap.channel_names.insert(ch.clone(), info.name.clone());
+            if let Some(gid) = &info.guild_id {
+                snap.channel_guilds.insert(ch, gid.clone());
+            }
         }
     }
 

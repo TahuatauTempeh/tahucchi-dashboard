@@ -147,7 +147,7 @@ pub fn segmented_nav(
     active_idx: Option<usize>,
 ) -> Option<usize> {
     let count = tabs.len().max(1);
-    let track_width = 450.0_f32;
+    let track_width = 390.0_f32;
     let track_height = 34.0_f32;
     let pad = 4.0_f32;
 

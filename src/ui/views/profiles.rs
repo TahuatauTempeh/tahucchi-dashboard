@@ -10,18 +10,29 @@ use eframe::egui::{
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, TextureOptions, Ui, Vec2,
 };
 
-pub fn render(
+use std::collections::HashSet;
+
+pub fn render_filtered(
     ui: &mut Ui,
     state: &mut AppState,
     theme: &ThemePalette,
     messages: &mut Vec<AppMessage>,
+    user_filter: Option<&HashSet<String>>,
 ) {
+    let visible_profiles: Vec<UserProfile> = state
+        .snapshot
+        .profiles
+        .iter()
+        .filter(|p| user_filter.is_none_or(|allowed| allowed.contains(&p.user_id)))
+        .cloned()
+        .collect();
+
     if let Some(sel) = &state.selected_user_id {
-        if !state.snapshot.profiles.iter().any(|p| &p.user_id == sel) {
-            state.selected_user_id = state.snapshot.profiles.first().map(|p| p.user_id.clone());
+        if !visible_profiles.iter().any(|p| &p.user_id == sel) {
+            state.selected_user_id = visible_profiles.first().map(|p| p.user_id.clone());
         }
     } else {
-        state.selected_user_id = state.snapshot.profiles.first().map(|p| p.user_id.clone());
+        state.selected_user_id = visible_profiles.first().map(|p| p.user_id.clone());
     }
 
     sync_avatar_textures(ui.ctx(), state);
@@ -57,13 +68,13 @@ pub fn render(
                                 .id_salt("profiles_list_scroll")
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width().max(120.0));
-                                    if state.snapshot.profiles.is_empty() {
+                                    if visible_profiles.is_empty() {
                                         ui.label(
-                                            RichText::new("No user profiles found.")
+                                            RichText::new("No user profiles found for this server.")
                                                 .color(theme.text_secondary),
                                         );
                                     }
-                                    for prof in &state.snapshot.profiles {
+                                    for prof in &visible_profiles {
                                         let dc = state.snapshot.discord_users.get(&prof.user_id);
                                         let display = resolved_display_name(prof, dc);
                                         let selected = state.selected_user_id.as_deref()
@@ -98,7 +109,7 @@ pub fn render(
         let selected_prof: Option<UserProfile> = state
             .selected_user_id
             .as_ref()
-            .and_then(|id| state.snapshot.profiles.iter().find(|p| &p.user_id == id))
+            .and_then(|id| visible_profiles.iter().find(|p| &p.user_id == id))
             .cloned();
 
         // Right Panel: Redesigned Discord Profile Detail Card + Traits Dropdown
