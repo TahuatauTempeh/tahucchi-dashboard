@@ -17,7 +17,8 @@ use crate::ui::effects::UiEffects;
 use crate::ui::format::truncate_chars;
 use crate::ui::theme::by_name;
 use eframe::egui::{
-    self, Align, ColorImage, FontId, Frame, Layout, Margin, RichText, Stroke, TextureOptions, Vec2,
+    self, Align, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, RichText, Stroke,
+    TextureOptions, Vec2,
 };
 use image::ImageFormat;
 
@@ -65,7 +66,19 @@ pub fn render(
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if let Some(logo) = &state.logo_texture {
-                    ui.add(egui::Image::from_texture((logo.id(), Vec2::splat(26.0))));
+                    let logo_bg = if palette.is_dark {
+                        palette.bg_card
+                    } else {
+                        palette.text_primary
+                    };
+                    Frame::new()
+                        .fill(logo_bg)
+                        .stroke(Stroke::new(1.5_f32, palette.accent))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::same(3))
+                        .show(ui, |ui| {
+                            ui.add(egui::Image::from_texture((logo.id(), Vec2::splat(24.0))));
+                        });
                 }
                 ui.label(
                     RichText::new("Tahu")
