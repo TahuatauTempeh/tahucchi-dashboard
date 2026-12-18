@@ -7,32 +7,102 @@ use crate::services::db_repository::{DbCommand, DbWorker};
 use crate::services::github_service::{
     build_bug_report_url, check_latest_release, open_in_browser, ReleaseInfo, APP_VERSION,
 };
+use crate::services::mascot_service::{load_mascot_frames, pick_mascot_file_dialog};
+use crate::services::music_service::MusicPlayer;
 use crate::services::process_service::BotRunner;
+use crate::ui::effects::UiEffects;
+use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Instant;
 
+// --- MESSAGE HANDLER (MVU UPDATE) ---
 pub fn handle_message(
     state: &mut AppState,
     msg: AppMessage,
     db: &DbWorker,
     runner: &mut BotRunner,
+    music: &mut MusicPlayer,
+    effects: &mut UiEffects,
     update_tx: &Sender<Result<ReleaseInfo, String>>,
 ) {
     match msg {
         AppMessage::Navigate(route) => {
             state.active_route = route;
+            state.show_help_modal = false;
         }
         AppMessage::OpenSettingsSection(key) => {
             state.active_route = Route::Settings;
             state.settings_expanded.insert(key);
+            state.show_help_modal = false;
+            effects.trigger_settings_pulse();
+        }
+        AppMessage::ToggleHelpModal => {
+            state.show_help_modal = !state.show_help_modal;
+        }
+        AppMessage::ToggleMusicDrawer => {
+            state.music_drawer_open = !state.music_drawer_open;
+        }
+        AppMessage::MusicTogglePlay => {
+            music.toggle_play();
+        }
+        AppMessage::MusicNext => {
+            music.next_track();
+        }
+        AppMessage::MusicPrev => {
+            music.prev_track();
+        }
+        AppMessage::MusicSetVolume(vol) => {
+            state.config.music_volume = vol.clamp(0.0, 1.0);
+            music.set_volume(state.config.music_volume);
+            let _ = state.config.save();
+        }
+        AppMessage::MusicRescan => {
+            music.rescan();
+            state.set_status(
+                true,
+                format!("Found {} audio track(s) in assets/music/.", music.tracks.len()),
+            );
+        }
+        AppMessage::PickMascotFile => {
+            if let Some(path) = pick_mascot_file_dialog() {
+                state.config.mascot_path = path;
+                let _ = state.config.save();
+                reload_mascot_frames(state);
+            }
+        }
+        AppMessage::SetMascotPath(path) => {
+            state.config.mascot_path = path.trim().to_string();
+            let _ = state.config.save();
+            reload_mascot_frames(state);
+        }
+        AppMessage::ClearMascot => {
+            state.config.mascot_path.clear();
+            let _ = state.config.save();
+            reload_mascot_frames(state);
+        }
+        AppMessage::SetMascotSize(sz) => {
+            state.config.mascot_size = sz.clamp(48.0, 180.0);
+            let _ = state.config.save();
+        }
+        AppMessage::SetMascotRemoveBg(enabled) => {
+            state.config.mascot_remove_bg = enabled;
+            let _ = state.config.save();
+            reload_mascot_frames(state);
+        }
+        AppMessage::SetMascotPixelated(enabled) => {
+            state.config.mascot_pixelated = enabled;
+            let _ = state.config.save();
+            reload_mascot_frames(state);
         }
         AppMessage::SelectTheme(name) => {
             state.config.theme = name;
             let _ = state.config.save();
+            effects.trigger_settings_pulse();
         }
         AppMessage::RefreshData => {
             state.last_refresh = Instant::now();
+            effects.trigger_refresh();
             db.send(DbCommand::Refresh);
         }
         AppMessage::StartBot => match runner.start(&state.config.tahucchi_dir) {
@@ -56,6 +126,7 @@ pub fn handle_message(
             if !state.settings_expanded.remove(&key) {
                 state.settings_expanded.insert(key);
             }
+            effects.trigger_settings_pulse();
         }
         AppMessage::SelectServer(server_id) => {
             state.selected_server_id = server_id;
@@ -123,6 +194,7 @@ pub fn handle_message(
             state.show_secrets = !state.show_secrets;
         }
         AppMessage::ReloadEnv => {
+            effects.trigger_refresh();
             reload_env_and_reconnect(state, db);
         }
         AppMessage::SaveEnv => match save_env_file(&state.config.env_path(), &state.env_lines) {
@@ -148,11 +220,7 @@ pub fn handle_message(
         }
         AppMessage::SubmitBugReport => {
             let diag = if state.bug_include_diag {
-                let err_str = state
-                    .snapshot
-                    .error
-                    .as_deref()
-                    .unwrap_or("none");
+                let err_str = state.snapshot.error.as_deref().unwrap_or("none");
                 Some(format!(
                     "app_version: v{APP_VERSION}\nos: {}\nbackend: {}\ntheme: {}\nlast_error: {err_str}",
                     std::env::consts::OS,
@@ -220,6 +288,33 @@ pub fn handle_message(
                     });
                 }
             }
+        }
+    }
+}
+
+// Re-decodes the mascot GIF/PNG whenever the file or visual toggles change
+pub fn reload_mascot_frames(state: &mut AppState) {
+    state.mascot_frames.clear();
+    state.mascot_textures.clear();
+    state.mascot_frame_idx = 0;
+    state.mascot_error = None;
+
+    let path = state.config.mascot_path.trim();
+    if path.is_empty() {
+        return;
+    }
+
+    match load_mascot_frames(
+        Path::new(path),
+        state.config.mascot_remove_bg,
+        state.config.mascot_pixelated,
+    ) {
+        Ok(frames) => {
+            state.mascot_frames = frames;
+            state.mascot_last_frame_at = Instant::now();
+        }
+        Err(err) => {
+            state.mascot_error = Some(err);
         }
     }
 }

@@ -1,9 +1,24 @@
 use crate::app::state::{CustomizeSection, Route, ServerSubView, UsageRange};
 
+// --- APP EVENTS / MESSAGES ---
+// Every UI click sends one of these messages to keep state updates clean
 #[derive(Clone, Debug)]
 pub enum AppMessage {
     Navigate(Route),
     OpenSettingsSection(String),
+    ToggleHelpModal,
+    ToggleMusicDrawer,
+    MusicTogglePlay,
+    MusicNext,
+    MusicPrev,
+    MusicSetVolume(f32),
+    MusicRescan,
+    PickMascotFile,
+    SetMascotPath(String),
+    ClearMascot,
+    SetMascotSize(f32),
+    SetMascotRemoveBg(bool),
+    SetMascotPixelated(bool),
     SelectTheme(String),
     RefreshData,
     StartBot,

@@ -1,4 +1,5 @@
 pub mod components;
+pub mod effects;
 pub mod fonts;
 pub mod format;
 pub mod theme;
@@ -6,27 +7,34 @@ pub mod views;
 
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, Route, UpdateState};
+use crate::services::music_service::MusicPlayer;
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
-    badge_pill, danger_pill_btn, gear_icon_btn, primary_pill_btn, secondary_pill_btn,
-    segmented_nav,
+    badge_pill, danger_pill_btn, gear_icon_btn, help_icon_btn, primary_pill_btn,
+    secondary_pill_btn, segmented_nav,
 };
+use crate::ui::effects::UiEffects;
 use crate::ui::format::truncate_chars;
-use crate::ui::theme::{by_name, THEMES};
+use crate::ui::theme::by_name;
 use eframe::egui::{self, Align, FontId, Frame, Layout, Margin, RichText, Stroke};
 
+// --- ROOT UI RENDERER ---
 pub fn render(
     ctx: &egui::Context,
     state: &mut AppState,
     runner: &BotRunner,
+    music: &MusicPlayer,
+    effects: &mut UiEffects,
     is_running: bool,
 ) -> Vec<AppMessage> {
     let palette = by_name(&state.config.theme);
     palette.apply_visuals(ctx);
+    effects.update(ctx, state.active_route);
 
     let mut messages = Vec::new();
 
-    // 1. Top Pebble Header (Brand left | Centered segmented nav | Theme + Refresh + Settings right)
+    // --- 1. TOP PEBBLE HEADER ---
+    // Brand on left | Segmented nav centered | Refresh, Help (?), Settings (gear) on right
     egui::TopBottomPanel::top("pebble_top_header")
         .frame(
             Frame::new()
@@ -50,7 +58,7 @@ pub fn render(
                     palette.accent,
                 );
 
-                let pad = ((ui.available_width() - 390.0 - 306.0) * 0.5).max(8.0);
+                let pad = ((ui.available_width() - 390.0 - 156.0) * 0.5).max(8.0);
                 ui.add_space(pad);
                 if let Some(next_idx) = segmented_nav(
                     ui,
@@ -72,34 +80,19 @@ pub fn render(
                         messages.push(AppMessage::Navigate(target));
                     }
 
+                    if help_icon_btn(ui, palette, state.show_help_modal).clicked() {
+                        messages.push(AppMessage::ToggleHelpModal);
+                    }
+
                     if secondary_pill_btn(ui, palette, "Refresh", true).clicked() {
                         messages.push(AppMessage::RefreshData);
                     }
-
-                    let current_name = state.config.theme.clone();
-                    egui::ComboBox::from_id_salt("pebble_theme_select")
-                        .selected_text(RichText::new(&current_name).color(palette.btn_sec_fg))
-                        .width(150.0)
-                        .show_ui(ui, |ui| {
-                            for candidate in THEMES {
-                                let selected = state.config.theme == candidate.name;
-                                if ui.selectable_label(selected, candidate.name).clicked() {
-                                    messages.push(AppMessage::SelectTheme(
-                                        candidate.name.to_string(),
-                                    ));
-                                }
-                            }
-                        });
-                    ui.label(
-                        RichText::new("Theme")
-                            .font(FontId::proportional(12.0))
-                            .color(palette.header_text.gamma_multiply(0.8)),
-                    );
                 });
             });
         });
 
-    // 2. Clean Sub-header Strip (Status/Error feedback left | Update pill + Local Bot Runner right)
+    // --- 2. SUB-HEADER STRIP ---
+    // Feedback notices on left | Update pill + Local Runner on right
     egui::TopBottomPanel::top("pebble_sub_header")
         .frame(
             Frame::new()
@@ -142,20 +135,204 @@ pub fn render(
             });
         });
 
-    // 3. Main View Router
+    // --- 3. COLLAPSIBLE BOTTOM MUSIC DRAWER ---
+    egui::TopBottomPanel::bottom("music_player_bar")
+        .frame(
+            Frame::new()
+                .fill(palette.bg_subtle)
+                .stroke(Stroke::new(1.0_f32, palette.border))
+                .inner_margin(Margin::symmetric(14, 6)),
+        )
+        .show(ctx, |ui| {
+            if !state.music_drawer_open {
+                ui.horizontal(|ui| {
+                    if secondary_pill_btn(ui, palette, "[^] Music", true).clicked() {
+                        messages.push(AppMessage::ToggleMusicDrawer);
+                    }
+                    let summary = if music.playing {
+                        format!("Playing: {}", music.current_track_name())
+                    } else if music.tracks.is_empty() {
+                        "Music folder ready (assets/music/)".to_string()
+                    } else {
+                        format!("{} track(s) ready", music.tracks.len())
+                    };
+                    ui.label(
+                        RichText::new(summary)
+                            .font(FontId::proportional(11.5))
+                            .color(palette.text_secondary),
+                    );
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    if secondary_pill_btn(ui, palette, "[v] Hide", true).clicked() {
+                        messages.push(AppMessage::ToggleMusicDrawer);
+                    }
+                    let has_tracks = !music.tracks.is_empty();
+                    if secondary_pill_btn(ui, palette, "Prev", has_tracks).clicked() {
+                        messages.push(AppMessage::MusicPrev);
+                    }
+                    let play_label = if music.playing { "Stop" } else { "Play" };
+                    if (if music.playing {
+                        danger_pill_btn(ui, palette, play_label, has_tracks)
+                    } else {
+                        primary_pill_btn(ui, palette, play_label, has_tracks)
+                    })
+                    .clicked()
+                    {
+                        messages.push(AppMessage::MusicTogglePlay);
+                    }
+                    if secondary_pill_btn(ui, palette, "Next", has_tracks).clicked() {
+                        messages.push(AppMessage::MusicNext);
+                    }
+
+                    ui.label(
+                        RichText::new(truncate_chars(&music.current_track_name(), 28))
+                            .font(FontId::proportional(12.0))
+                            .color(palette.text_primary),
+                    );
+
+                    ui.label(
+                        RichText::new("Vol")
+                            .font(FontId::proportional(11.5))
+                            .color(palette.text_secondary),
+                    );
+                    let mut vol = state.config.music_volume;
+                    if ui
+                        .add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
+                        .changed()
+                    {
+                        messages.push(AppMessage::MusicSetVolume(vol));
+                    }
+
+                    if secondary_pill_btn(ui, palette, "Rescan", true).clicked() {
+                        messages.push(AppMessage::MusicRescan);
+                    }
+                });
+            }
+        });
+
+    // --- 4. MAIN PAGE ROUTER ---
     egui::CentralPanel::default()
         .frame(
             Frame::new()
                 .fill(palette.bg_app)
                 .inner_margin(Margin::same(16)),
         )
-        .show(ctx, |ui| match state.active_route {
-            Route::Overview => views::overview::render(ui, state, runner, palette, &mut messages),
-            Route::Customize => views::customize::render(ui, state, palette, &mut messages),
-            Route::Servers => views::servers::render(ui, state, palette, &mut messages),
-            Route::Usage => views::usage::render(ui, state, palette, &mut messages),
-            Route::Settings => views::settings::render(ui, state, palette, &mut messages),
+        .show(ctx, |ui| {
+            // Apply subtle vertical slide transition when switching routes
+            let slide = effects.route_slide_offset();
+            if slide > 0.1 {
+                ui.add_space(slide);
+            }
+            match state.active_route {
+                Route::Overview => {
+                    views::overview::render(ui, state, runner, palette, &mut messages);
+                }
+                Route::Customize => views::customize::render(ui, state, palette, &mut messages),
+                Route::Servers => views::servers::render(ui, state, palette, &mut messages),
+                Route::Usage => views::usage::render(ui, state, palette, &mut messages),
+                Route::Settings => views::settings::render(ui, state, palette, &mut messages),
+            }
         });
 
+    // --- 5. PER-PAGE HELP POPUP ---
+    if state.show_help_modal {
+        render_page_help_modal(ctx, state.active_route, palette, &mut messages);
+    }
+
+    // --- 6. FOREGROUND UI SPARKS & TRANSITION SWEEP ---
+    effects.paint_overlay(ctx, palette);
+
     messages
+}
+
+fn render_page_help_modal(
+    ctx: &egui::Context,
+    route: Route,
+    theme: &crate::ui::theme::ThemePalette,
+    messages: &mut Vec<AppMessage>,
+) {
+    let (title, summary, tips): (&str, &str, &[&str]) = match route {
+        Route::Overview => (
+            "Overview Help",
+            "Live snapshot of Tahucchi across cloud (Supabase) and your local Mac runner.",
+            &[
+                "Top cards show live mood, today's API token count, total saved messages, and tracked users.",
+                "Switch between 'Cloud / DB Activity' (live saved chats) and 'Local Console' (stdout logs when running locally).",
+                "Click 'Forgive' on an active grudge to clear silent-treatment mode.",
+                "The bottom-right companion widget shows your dancing GIF/PNG or a rotating 3D object.",
+            ],
+        ),
+        Route::Customize => (
+            "Customize Help",
+            "Tune Tahucchi's mood and non-secret bot behavior.",
+            &[
+                "Live Mood updates `bot_state` immediately across both Wispbyte and Mac.",
+                "AI & Models configures BRAIN_MODE (cloud/local) and your Groq / OpenRouter models.",
+                "Voice & Integrations toggles Discord voice messages, VC listening, Minecraft bridge, and Ollama fallback.",
+            ],
+        ),
+        Route::Servers => (
+            "Servers Help",
+            "Explore Discord servers and local workspaces together.",
+            &[
+                "Pick a Discord server card first (or Minecraft, DMs & Local Terminal).",
+                "Inside a server, use 'History' to read & search #channel chats, or 'Users' to inspect profiles, avatars, and Traits.",
+                "Open '[>] Remembered Traits' on a profile to add or remove personality notes.",
+            ],
+        ),
+        Route::Usage => (
+            "Usage Help",
+            "Monitor free-tier token consumption and rate-limit hits.",
+            &[
+                "Daily quota bar tracks today's tokens against your target in Settings.",
+                "Use 24h, 7d, 14d, 30d, or Custom days to inspect token spikes over time.",
+                "Hover over bars for exact token/request counts; red dots mark HTTP 429 rate limits.",
+            ],
+        ),
+        Route::Settings => (
+            "Settings Help",
+            "App preferences, theme palettes, dancing widget, updates, and secrets.",
+            &[
+                "Appearance & Theme lets you choose from 12 palettes including Minecraft.",
+                "Mascot / Dancing Widget lets you upload a dancing GIF/PNG, resize it, auto-remove backgrounds, and pixelate it.",
+                "About & Updates checks GitHub Releases; Report Error opens a pre-filled bug report without secrets.",
+            ],
+        ),
+    };
+
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .fixed_size(egui::Vec2::new(430.0, 260.0))
+        .show(ctx, |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(summary)
+                        .font(FontId::proportional(13.0))
+                        .strong()
+                        .color(theme.accent),
+                )
+                .wrap(),
+            );
+            ui.add_space(10.0);
+            for tip in tips {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("• {tip}"))
+                            .font(FontId::proportional(12.0))
+                            .color(theme.text_primary),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+            }
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if primary_pill_btn(ui, theme, "Got it", true).clicked() {
+                    messages.push(AppMessage::ToggleHelpModal);
+                }
+            });
+        });
 }

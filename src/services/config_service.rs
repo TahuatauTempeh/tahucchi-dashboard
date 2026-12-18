@@ -14,6 +14,19 @@ fn default_fetch_discord_meta() -> bool {
     true
 }
 
+fn default_mascot_size() -> f32 {
+    96.0
+}
+
+fn default_mascot_pixelated() -> bool {
+    true
+}
+
+fn default_music_volume() -> f32 {
+    0.5
+}
+
+// --- APP CONFIGURATION ---
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     pub theme: String,
@@ -25,6 +38,16 @@ pub struct AppConfig {
     pub default_tab: String,
     #[serde(default = "default_fetch_discord_meta")]
     pub fetch_discord_meta: bool,
+    #[serde(default)]
+    pub mascot_path: String,
+    #[serde(default = "default_mascot_size")]
+    pub mascot_size: f32,
+    #[serde(default)]
+    pub mascot_remove_bg: bool,
+    #[serde(default = "default_mascot_pixelated")]
+    pub mascot_pixelated: bool,
+    #[serde(default = "default_music_volume")]
+    pub music_volume: f32,
 }
 
 impl Default for AppConfig {
@@ -38,6 +61,11 @@ impl Default for AppConfig {
             refresh_interval_secs: default_refresh_interval_secs(),
             default_tab: default_tab_name(),
             fetch_discord_meta: default_fetch_discord_meta(),
+            mascot_path: String::new(),
+            mascot_size: default_mascot_size(),
+            mascot_remove_bg: false,
+            mascot_pixelated: default_mascot_pixelated(),
+            music_volume: default_music_volume(),
         }
     }
 }

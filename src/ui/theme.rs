@@ -461,6 +461,8 @@ impl ThemePalette {
         visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, self.accent);
         visuals.window_corner_radius = CornerRadius::same(12);
         ctx.set_visuals(visuals);
+        // Disable accidental text highlighting/copying on buttons and UI labels
+        ctx.style_mut(|s| s.interaction.selectable_labels = false);
     }
 
     pub fn card_frame(&self) -> Frame {

@@ -1,10 +1,12 @@
 use crate::domain::DbSnapshot;
 use crate::services::config_service::{AppConfig, EnvLine};
 use crate::services::github_service::ReleaseInfo;
+use crate::services::mascot_service::MascotFrame;
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
+// --- MAIN NAVIGATION ROUTES ---
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
     Overview = 0,
@@ -79,6 +81,7 @@ pub enum UpdateState {
     Failed(String),
 }
 
+// --- CENTRAL APP STATE (MVU MODEL) ---
 pub struct AppState {
     pub config: AppConfig,
     pub active_route: Route,
@@ -97,6 +100,15 @@ pub struct AppState {
     // Usage graph state
     pub usage_range: UsageRange,
     pub usage_custom_days_input: String,
+
+    // Help, Music Drawer, & Companion Mascot state
+    pub show_help_modal: bool,
+    pub music_drawer_open: bool,
+    pub mascot_frames: Vec<MascotFrame>,
+    pub mascot_textures: Vec<egui::TextureHandle>,
+    pub mascot_frame_idx: usize,
+    pub mascot_last_frame_at: Instant,
+    pub mascot_error: Option<String>,
 
     // Updater & Bug Report state
     pub update_status: UpdateState,
@@ -141,6 +153,13 @@ impl AppState {
             new_env_val: String::new(),
             usage_range: UsageRange::Days7,
             usage_custom_days_input: "7".to_string(),
+            show_help_modal: false,
+            music_drawer_open: false,
+            mascot_frames: Vec::new(),
+            mascot_textures: Vec::new(),
+            mascot_frame_idx: 0,
+            mascot_last_frame_at: Instant::now(),
+            mascot_error: None,
             update_status: UpdateState::Idle,
             bug_title: String::new(),
             bug_details: String::new(),

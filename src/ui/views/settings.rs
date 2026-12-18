@@ -3,6 +3,7 @@ use crate::app::state::{AppState, Route, UpdateState};
 use crate::services::config_service::EnvLine;
 use crate::services::github_service::APP_VERSION;
 use crate::ui::components::{badge_pill, primary_pill_btn, secondary_pill_btn};
+use crate::ui::format::truncate_chars;
 use crate::ui::theme::{ThemePalette, THEMES};
 use eframe::egui::{
     self, Align, CornerRadius, FontId, Layout, RichText, ScrollArea, Sense, Stroke, StrokeKind,
@@ -17,6 +18,7 @@ const REFRESH_OPTIONS: &[(u64, &str)] = &[
     (0, "Manual"),
 ];
 
+// --- SETTINGS PAGE (COLLAPSED DROPDOWN SECTIONS) ---
 pub fn render(
     ui: &mut Ui,
     state: &mut AppState,
@@ -49,7 +51,7 @@ pub fn render(
             );
             ui.add_space(10.0);
 
-            // 1. Appearance & Theme (12 Color Palettes incl. Minecraft)
+            // --- 1. APPEARANCE & THEME (12 PALETTES INCL. MINECRAFT) ---
             let theme_hint = format!("{} (12 palettes)", state.config.theme);
             render_dropdown_section(
                 ui,
@@ -73,7 +75,90 @@ pub fn render(
 
             ui.add_space(8.0);
 
-            // 2. Sync & Startup
+            // --- 2. MASCOT / DANCING WIDGET ---
+            let mascot_hint = if state.config.mascot_path.trim().is_empty() {
+                "Rotating 3D Cube (Default)".to_string()
+            } else {
+                truncate_chars(&state.config.mascot_path, 28)
+            };
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("mascot"),
+                "mascot",
+                "Mascot / Dancing Widget",
+                &mascot_hint,
+                theme,
+                messages,
+                |ui, messages| {
+                    ui.horizontal_wrapped(|ui| {
+                        if primary_pill_btn(ui, theme, "Browse GIF/PNG...", true).clicked() {
+                            messages.push(AppMessage::PickMascotFile);
+                        }
+                        if secondary_pill_btn(
+                            ui,
+                            theme,
+                            "Reset to Rotating Object",
+                            !state.config.mascot_path.is_empty(),
+                        )
+                        .clicked()
+                        {
+                            messages.push(AppMessage::ClearMascot);
+                        }
+                    });
+
+                    ui.add_space(6.0);
+                    let mut path_buf = state.config.mascot_path.clone();
+                    ui.horizontal(|ui| {
+                        ui.label("Image/GIF Path:");
+                        if ui
+                            .add(
+                                TextEdit::singleline(&mut path_buf)
+                                    .hint_text("Drop or browse a .gif / .png file...")
+                                    .desired_width((ui.available_width() - 16.0).max(160.0)),
+                            )
+                            .changed()
+                        {
+                            messages.push(AppMessage::SetMascotPath(path_buf));
+                        }
+                    });
+
+                    if let Some(err) = &state.mascot_error {
+                        ui.label(RichText::new(err).color(theme.danger));
+                    }
+
+                    ui.add_space(6.0);
+                    let mut sz = state.config.mascot_size;
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Widget Size ({:.0}px):", sz));
+                        if ui.add(egui::Slider::new(&mut sz, 48.0..=180.0)).changed() {
+                            messages.push(AppMessage::SetMascotSize(sz));
+                        }
+                    });
+
+                    let mut remove_bg = state.config.mascot_remove_bg;
+                    if ui
+                        .checkbox(
+                            &mut remove_bg,
+                            "Auto-remove solid background (chroma corner key)",
+                        )
+                        .changed()
+                    {
+                        messages.push(AppMessage::SetMascotRemoveBg(remove_bg));
+                    }
+
+                    let mut pixelated = state.config.mascot_pixelated;
+                    if ui
+                        .checkbox(&mut pixelated, "Apply pixelated retro effect")
+                        .changed()
+                    {
+                        messages.push(AppMessage::SetMascotPixelated(pixelated));
+                    }
+                },
+            );
+
+            ui.add_space(8.0);
+
+            // --- 3. SYNC & STARTUP ---
             let refresh_lbl = if state.config.refresh_interval_secs == 0 {
                 "Manual".to_string()
             } else {
@@ -137,7 +222,7 @@ pub fn render(
 
             ui.add_space(8.0);
 
-            // 3. Bot Folder & Token Quota
+            // --- 4. BOT FOLDER & TOKEN QUOTA ---
             let backend_hint = state.snapshot.backend_label.clone();
             render_dropdown_section(
                 ui,
@@ -184,7 +269,7 @@ pub fn render(
 
             ui.add_space(8.0);
 
-            // 4. Secrets & .env Configuration
+            // --- 5. SECRETS & .ENV CONFIGURATION ---
             let secrets_hint = if state.show_secrets {
                 "Secrets Visible"
             } else {
@@ -291,7 +376,7 @@ pub fn render(
 
             ui.add_space(8.0);
 
-            // 5. About & GitHub Updates
+            // --- 6. ABOUT & GITHUB UPDATES ---
             let update_hint = match &state.update_status {
                 UpdateState::Idle => format!("v{APP_VERSION}"),
                 UpdateState::Checking => format!("v{APP_VERSION} • Checking..."),
@@ -312,8 +397,7 @@ pub fn render(
                 |ui, messages| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new(format!("Installed Version: v{APP_VERSION}"))
-                                .strong(),
+                            RichText::new(format!("Installed Version: v{APP_VERSION}")).strong(),
                         );
                         match &state.update_status {
                             UpdateState::Checking => {
@@ -395,7 +479,7 @@ pub fn render(
 
             ui.add_space(8.0);
 
-            // 6. Report Error / Bug to GitHub
+            // --- 7. REPORT ERROR / BUG TO GITHUB ---
             render_dropdown_section(
                 ui,
                 state.settings_expanded.contains("report"),

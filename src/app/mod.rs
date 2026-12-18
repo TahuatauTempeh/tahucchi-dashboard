@@ -5,8 +5,10 @@ pub mod update;
 use crate::services::config_service::{find_env_value, load_env_file, AppConfig};
 use crate::services::db_repository::{DbCommand, DbEvent, DbWorker};
 use crate::services::github_service::{check_latest_release, ReleaseInfo};
+use crate::services::music_service::MusicPlayer;
 use crate::services::process_service::BotRunner;
 use crate::ui;
+use crate::ui::effects::UiEffects;
 use crate::ui::theme;
 use eframe::egui;
 use state::{AppState, UpdateState};
@@ -14,10 +16,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+// --- MAIN EFRAME APPLICATION ---
 pub struct TahucchiDashboardApp {
     state: AppState,
     db: DbWorker,
     runner: BotRunner,
+    music: MusicPlayer,
+    effects: UiEffects,
     update_tx: Sender<Result<ReleaseInfo, String>>,
     update_rx: Receiver<Result<ReleaseInfo, String>>,
 }
@@ -34,25 +39,34 @@ impl TahucchiDashboardApp {
         let sqlite_path = config.sqlite_path();
         let db = DbWorker::spawn(db_url, sqlite_path, discord_token, config.fetch_discord_meta);
 
+        // Kick off a background release check when the app opens
         let (update_tx, update_rx) = mpsc::channel();
         let startup_tx = update_tx.clone();
         thread::spawn(move || {
             let _ = startup_tx.send(check_latest_release());
         });
 
+        let music = MusicPlayer::new(config.music_volume);
         let mut state = AppState::new(config, env_lines);
         state.update_status = UpdateState::Checking;
+        update::reload_mascot_frames(&mut state);
+        let effects = UiEffects::new(state.active_route);
 
         Self {
             state,
             db,
             runner: BotRunner::new(),
+            music,
+            effects,
             update_tx,
             update_rx,
         }
     }
 
+    // Polls DB snapshots, update check results, music loop, and auto-refresh timers
     fn poll_background(&mut self) {
+        self.music.poll();
+
         for evt in self.db.poll_events() {
             match evt {
                 DbEvent::Snapshot(snap) => {
@@ -106,20 +120,30 @@ impl eframe::App for TahucchiDashboardApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_background();
 
+        // Keep smooth 30fps+ animation for the rotating 3D object / dancing GIF on Overview
         let is_running = self.runner.is_running();
-        if is_running {
-            ctx.request_repaint_after(Duration::from_millis(250));
+        if is_running || self.state.active_route == state::Route::Overview {
+            ctx.request_repaint_after(Duration::from_millis(33));
         } else {
-            ctx.request_repaint_after(Duration::from_secs(2));
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
 
-        let messages = ui::render(ctx, &mut self.state, &self.runner, is_running);
+        let messages = ui::render(
+            ctx,
+            &mut self.state,
+            &self.runner,
+            &self.music,
+            &mut self.effects,
+            is_running,
+        );
         for msg in messages {
             update::handle_message(
                 &mut self.state,
                 msg,
                 &self.db,
                 &mut self.runner,
+                &mut self.music,
+                &mut self.effects,
                 &self.update_tx,
             );
         }

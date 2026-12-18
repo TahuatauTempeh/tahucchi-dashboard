@@ -341,3 +341,67 @@ pub fn gear_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Respons
     }
     response.on_hover_text("Settings")
 }
+
+// --- HELP ICON BUTTON ---
+// Draws the round "?" button so each tab gets its own quick help popup
+pub fn help_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Response {
+    let desired = Vec2::new(28.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("help_hover"),
+            response.hovered(),
+            0.12,
+        );
+        let pressed = response.is_pointer_button_down_on();
+        let draw_rect = if pressed {
+            rect.translate(Vec2::new(0.0, 1.0))
+        } else {
+            rect
+        };
+
+        let (fill, fg, border) = if active {
+            (
+                lerp_color(theme.accent, theme.accent_hover, hover_t),
+                Color32::WHITE,
+                Stroke::NONE,
+            )
+        } else {
+            (
+                lerp_color(theme.btn_sec_bg, theme.btn_sec_hover, hover_t),
+                theme.btn_sec_fg,
+                Stroke::new(
+                    1.0_f32,
+                    lerp_color(theme.btn_sec_outline, theme.accent, hover_t * 0.65),
+                ),
+            )
+        };
+
+        let radius = CornerRadius::same(14);
+        if !pressed {
+            ui.painter().rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 1.2)),
+                radius,
+                Color32::from_black_alpha((16.0 + hover_t * 20.0) as u8),
+            );
+        }
+        ui.painter().rect_filled(draw_rect, radius, fill);
+        if border != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(draw_rect, radius, border, StrokeKind::Inside);
+        }
+
+        let galley = ui
+            .painter()
+            .layout_no_wrap("?".to_owned(), FontId::proportional(14.0), fg);
+        ui.painter().galley(
+            Pos2::new(
+                draw_rect.center().x - galley.size().x * 0.5,
+                draw_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            fg,
+        );
+    }
+    response.on_hover_text("Page Help")
+}
