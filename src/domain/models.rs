@@ -42,6 +42,13 @@ pub struct ModelUsage {
     pub rate_limits: i64,
 }
 
+#[derive(Clone, Debug)]
+pub struct UsagePoint {
+    pub created_at: f64,
+    pub total_tokens: i64,
+    pub status_code: i64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct DiscordUserMeta {
     pub display_name: Option<String>,
@@ -73,6 +80,7 @@ pub struct DbSnapshot {
     pub worlds: Vec<McWorld>,
     pub today_usage: Vec<ModelUsage>,
     pub week_usage: Vec<ModelUsage>,
+    pub usage_history: Vec<UsagePoint>,
     pub total_messages_count: i64,
     pub channel_names: HashMap<String, String>,
     pub channel_guilds: HashMap<String, String>,

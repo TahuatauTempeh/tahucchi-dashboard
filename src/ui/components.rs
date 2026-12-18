@@ -4,6 +4,14 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui, Vec2,
 };
 
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 {
+        ((x as f32) + ((y as f32) - (x as f32)) * t).round().clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_unmultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), mix(a.a(), b.a()))
+}
+
 pub fn pill_button(
     ui: &mut Ui,
     label: &str,
@@ -21,23 +29,67 @@ pub fn pill_button(
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(desired, sense);
     if ui.is_rect_visible(rect) {
-        let fill = if !enabled {
-            bg.gamma_multiply(0.5)
-        } else if response.hovered() {
-            hover_bg
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("hover"),
+            enabled && response.hovered(),
+            0.12,
+        );
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let draw_rect = if pressed {
+            rect.translate(Vec2::new(0.0, 1.0))
         } else {
-            bg
+            rect
         };
+
+        let mut fill = if !enabled {
+            bg.gamma_multiply(0.5)
+        } else {
+            lerp_color(bg, hover_bg, hover_t)
+        };
+        if pressed {
+            fill = lerp_color(fill, Color32::BLACK, 0.14);
+        }
+
         let radius = CornerRadius::same(14);
-        ui.painter().rect_filled(rect, radius, fill);
+        if enabled && !pressed {
+            let shadow_alpha = (18.0 + hover_t * 22.0) as u8;
+            ui.painter().rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 1.5)),
+                radius,
+                Color32::from_black_alpha(shadow_alpha),
+            );
+        }
+
+        ui.painter().rect_filled(draw_rect, radius, fill);
+
+        // Subtle inner top sheen
+        if enabled && !pressed {
+            let sheen_alpha = (18.0 + hover_t * 20.0) as u8;
+            ui.painter().line_segment(
+                [
+                    Pos2::new(draw_rect.left() + 10.0, draw_rect.top() + 1.5),
+                    Pos2::new(draw_rect.right() - 10.0, draw_rect.top() + 1.5),
+                ],
+                Stroke::new(1.0_f32, Color32::from_white_alpha(sheen_alpha)),
+            );
+        }
+
         if border != Stroke::NONE {
             ui.painter()
-                .rect_stroke(rect, radius, border, StrokeKind::Inside);
+                .rect_stroke(draw_rect, radius, border, StrokeKind::Inside);
+        } else if hover_t > 0.05 {
+            ui.painter().rect_stroke(
+                draw_rect,
+                radius,
+                Stroke::new(1.0_f32, Color32::from_white_alpha((hover_t * 50.0) as u8)),
+                StrokeKind::Inside,
+            );
         }
+
         ui.painter().galley(
             Pos2::new(
-                rect.center().x - galley.size().x * 0.5,
-                rect.center().y - galley.size().y * 0.5,
+                draw_rect.center().x - galley.size().x * 0.5,
+                draw_rect.center().y - galley.size().y * 0.5,
             ),
             galley,
             text_color,
@@ -232,30 +284,50 @@ pub fn gear_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Respons
     let desired = Vec2::new(28.0, 28.0);
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
     if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("gear_hover"),
+            response.hovered(),
+            0.12,
+        );
+        let pressed = response.is_pointer_button_down_on();
+        let draw_rect = if pressed {
+            rect.translate(Vec2::new(0.0, 1.0))
+        } else {
+            rect
+        };
+
         let (fill, fg, border) = if active {
-            (theme.accent, Color32::WHITE, Stroke::NONE)
-        } else if response.hovered() {
             (
-                theme.btn_sec_hover,
-                theme.btn_sec_fg,
-                Stroke::new(1.0_f32, theme.btn_sec_outline),
+                lerp_color(theme.accent, theme.accent_hover, hover_t),
+                Color32::WHITE,
+                Stroke::NONE,
             )
         } else {
             (
-                theme.btn_sec_bg,
+                lerp_color(theme.btn_sec_bg, theme.btn_sec_hover, hover_t),
                 theme.btn_sec_fg,
-                Stroke::new(1.0_f32, theme.btn_sec_outline),
+                Stroke::new(
+                    1.0_f32,
+                    lerp_color(theme.btn_sec_outline, theme.accent, hover_t * 0.65),
+                ),
             )
         };
 
         let radius = CornerRadius::same(14);
-        ui.painter().rect_filled(rect, radius, fill);
+        if !pressed {
+            ui.painter().rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 1.2)),
+                radius,
+                Color32::from_black_alpha((16.0 + hover_t * 20.0) as u8),
+            );
+        }
+        ui.painter().rect_filled(draw_rect, radius, fill);
         if border != Stroke::NONE {
             ui.painter()
-                .rect_stroke(rect, radius, border, StrokeKind::Inside);
+                .rect_stroke(draw_rect, radius, border, StrokeKind::Inside);
         }
 
-        let center = rect.center();
+        let center = draw_rect.center();
         for i in 0..8 {
             let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
             let (s, c) = angle.sin_cos();

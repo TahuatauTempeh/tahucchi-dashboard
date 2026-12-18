@@ -1,10 +1,15 @@
 use crate::app::message::AppMessage;
-use crate::app::state::AppState;
+use crate::app::state::{AppState, Route, UpdateState};
 use crate::services::config_service::{
     detect_tahucchi_dir, find_env_value, load_env_file, save_env_file, upsert_env_value,
 };
 use crate::services::db_repository::{DbCommand, DbWorker};
+use crate::services::github_service::{
+    build_bug_report_url, check_latest_release, open_in_browser, ReleaseInfo, APP_VERSION,
+};
 use crate::services::process_service::BotRunner;
+use std::sync::mpsc::Sender;
+use std::thread;
 use std::time::Instant;
 
 pub fn handle_message(
@@ -12,10 +17,15 @@ pub fn handle_message(
     msg: AppMessage,
     db: &DbWorker,
     runner: &mut BotRunner,
+    update_tx: &Sender<Result<ReleaseInfo, String>>,
 ) {
     match msg {
         AppMessage::Navigate(route) => {
             state.active_route = route;
+        }
+        AppMessage::OpenSettingsSection(key) => {
+            state.active_route = Route::Settings;
+            state.settings_expanded.insert(key);
         }
         AppMessage::SelectTheme(name) => {
             state.config.theme = name;
@@ -119,6 +129,47 @@ pub fn handle_message(
             Ok(()) => reload_env_and_reconnect(state, db),
             Err(err) => state.set_status(false, format!("Save failed: {err}")),
         },
+        AppMessage::SetUsageRange(range) => {
+            state.usage_range = range;
+        }
+        AppMessage::CheckForUpdates => {
+            if !matches!(state.update_status, UpdateState::Checking) {
+                state.update_status = UpdateState::Checking;
+                let tx = update_tx.clone();
+                thread::spawn(move || {
+                    let _ = tx.send(check_latest_release());
+                });
+            }
+        }
+        AppMessage::OpenUrl(url) => {
+            if let Err(err) = open_in_browser(&url) {
+                state.set_status(false, err);
+            }
+        }
+        AppMessage::SubmitBugReport => {
+            let diag = if state.bug_include_diag {
+                let err_str = state
+                    .snapshot
+                    .error
+                    .as_deref()
+                    .unwrap_or("none");
+                Some(format!(
+                    "app_version: v{APP_VERSION}\nos: {}\nbackend: {}\ntheme: {}\nlast_error: {err_str}",
+                    std::env::consts::OS,
+                    state.snapshot.backend_label,
+                    state.config.theme
+                ))
+            } else {
+                None
+            };
+            let url = build_bug_report_url(&state.bug_title, &state.bug_details, diag.as_deref());
+            match open_in_browser(&url) {
+                Ok(()) => {
+                    state.set_status(true, "Opened GitHub issue draft in your browser.");
+                }
+                Err(err) => state.set_status(false, err),
+            }
+        }
         AppMessage::SelectChannel(ch) => {
             state.selected_channel = Some(ch);
         }

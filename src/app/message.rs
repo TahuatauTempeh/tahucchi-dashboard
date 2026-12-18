@@ -1,8 +1,9 @@
-use crate::app::state::{CustomizeSection, Route, ServerSubView};
+use crate::app::state::{CustomizeSection, Route, ServerSubView, UsageRange};
 
 #[derive(Clone, Debug)]
 pub enum AppMessage {
     Navigate(Route),
+    OpenSettingsSection(String),
     SelectTheme(String),
     RefreshData,
     StartBot,
@@ -22,6 +23,10 @@ pub enum AppMessage {
     ToggleSecrets,
     ReloadEnv,
     SaveEnv,
+    SetUsageRange(UsageRange),
+    CheckForUpdates,
+    OpenUrl(String),
+    SubmitBugReport,
     SelectServer(Option<String>),
     SetServerSubView(ServerSubView),
     SelectChannel(String),

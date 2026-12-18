@@ -5,7 +5,7 @@ pub mod theme;
 pub mod views;
 
 use crate::app::message::AppMessage;
-use crate::app::state::{AppState, Route};
+use crate::app::state::{AppState, Route, UpdateState};
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
     badge_pill, danger_pill_btn, gear_icon_btn, primary_pill_btn, secondary_pill_btn,
@@ -79,7 +79,7 @@ pub fn render(
                     let current_name = state.config.theme.clone();
                     egui::ComboBox::from_id_salt("pebble_theme_select")
                         .selected_text(RichText::new(&current_name).color(palette.btn_sec_fg))
-                        .width(136.0)
+                        .width(150.0)
                         .show_ui(ui, |ui| {
                             for candidate in THEMES {
                                 let selected = state.config.theme == candidate.name;
@@ -99,7 +99,7 @@ pub fn render(
             });
         });
 
-    // 2. Clean Sub-header Strip (Status feedback left | Local Bot Runner right)
+    // 2. Clean Sub-header Strip (Status/Error feedback left | Update pill + Local Bot Runner right)
     egui::TopBottomPanel::top("pebble_sub_header")
         .frame(
             Frame::new()
@@ -114,9 +114,12 @@ pub fn render(
                     ui.label(RichText::new(msg).color(color).strong());
                 } else if let Some(err) = &state.snapshot.error {
                     ui.label(
-                        RichText::new(format!("DB notice: {}", truncate_chars(err, 64)))
+                        RichText::new(format!("DB notice: {}", truncate_chars(err, 58)))
                             .color(palette.warning),
                     );
+                    if secondary_pill_btn(ui, palette, "Report Error", true).clicked() {
+                        messages.push(AppMessage::OpenSettingsSection("report".to_string()));
+                    }
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -126,6 +129,14 @@ pub fn render(
                         }
                     } else if primary_pill_btn(ui, palette, "Start Local Bot", true).clicked() {
                         messages.push(AppMessage::StartBot);
+                    }
+
+                    if let UpdateState::UpdateAvailable(info) = &state.update_status {
+                        if primary_pill_btn(ui, palette, &format!("Update {}", info.tag), true)
+                            .clicked()
+                        {
+                            messages.push(AppMessage::OpenUrl(info.download_url.clone()));
+                        }
                     }
                 });
             });
@@ -142,7 +153,7 @@ pub fn render(
             Route::Overview => views::overview::render(ui, state, runner, palette, &mut messages),
             Route::Customize => views::customize::render(ui, state, palette, &mut messages),
             Route::Servers => views::servers::render(ui, state, palette, &mut messages),
-            Route::Usage => views::usage::render(ui, state, palette),
+            Route::Usage => views::usage::render(ui, state, palette, &mut messages),
             Route::Settings => views::settings::render(ui, state, palette, &mut messages),
         });
 

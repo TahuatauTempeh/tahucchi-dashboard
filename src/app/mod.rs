@@ -4,17 +4,22 @@ pub mod update;
 
 use crate::services::config_service::{find_env_value, load_env_file, AppConfig};
 use crate::services::db_repository::{DbCommand, DbEvent, DbWorker};
+use crate::services::github_service::{check_latest_release, ReleaseInfo};
 use crate::services::process_service::BotRunner;
 use crate::ui;
 use crate::ui::theme;
 use eframe::egui;
-use state::AppState;
+use state::{AppState, UpdateState};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 use std::time::{Duration, Instant};
 
 pub struct TahucchiDashboardApp {
     state: AppState,
     db: DbWorker,
     runner: BotRunner,
+    update_tx: Sender<Result<ReleaseInfo, String>>,
+    update_rx: Receiver<Result<ReleaseInfo, String>>,
 }
 
 impl TahucchiDashboardApp {
@@ -29,10 +34,21 @@ impl TahucchiDashboardApp {
         let sqlite_path = config.sqlite_path();
         let db = DbWorker::spawn(db_url, sqlite_path, discord_token, config.fetch_discord_meta);
 
+        let (update_tx, update_rx) = mpsc::channel();
+        let startup_tx = update_tx.clone();
+        thread::spawn(move || {
+            let _ = startup_tx.send(check_latest_release());
+        });
+
+        let mut state = AppState::new(config, env_lines);
+        state.update_status = UpdateState::Checking;
+
         Self {
-            state: AppState::new(config, env_lines),
+            state,
             db,
             runner: BotRunner::new(),
+            update_tx,
+            update_rx,
         }
     }
 
@@ -64,6 +80,14 @@ impl TahucchiDashboardApp {
             }
         }
 
+        while let Ok(res) = self.update_rx.try_recv() {
+            self.state.update_status = match res {
+                Ok(info) if info.is_newer => UpdateState::UpdateAvailable(info),
+                Ok(info) => UpdateState::UpToDate(info.tag),
+                Err(err) => UpdateState::Failed(err),
+            };
+        }
+
         if let Some((_, _, at)) = &self.state.status_banner {
             if at.elapsed() > Duration::from_secs(6) {
                 self.state.status_banner = None;
@@ -91,7 +115,13 @@ impl eframe::App for TahucchiDashboardApp {
 
         let messages = ui::render(ctx, &mut self.state, &self.runner, is_running);
         for msg in messages {
-            update::handle_message(&mut self.state, msg, &self.db, &mut self.runner);
+            update::handle_message(
+                &mut self.state,
+                msg,
+                &self.db,
+                &mut self.runner,
+                &self.update_tx,
+            );
         }
     }
 }

@@ -1,6 +1,7 @@
 use crate::app::message::AppMessage;
-use crate::app::state::{AppState, Route};
+use crate::app::state::{AppState, Route, UpdateState};
 use crate::services::config_service::EnvLine;
+use crate::services::github_service::APP_VERSION;
 use crate::ui::components::{badge_pill, primary_pill_btn, secondary_pill_btn};
 use crate::ui::theme::{ThemePalette, THEMES};
 use eframe::egui::{
@@ -27,11 +28,20 @@ pub fn render(
         .show(ui, |ui| {
             ui.set_width(ui.available_width().max(260.0));
 
-            ui.label(
-                RichText::new("Settings")
-                    .font(FontId::proportional(16.0))
-                    .strong(),
-            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Settings")
+                        .font(FontId::proportional(16.0))
+                        .strong(),
+                );
+                badge_pill(
+                    ui,
+                    &format!("v{APP_VERSION}"),
+                    theme.bg_card,
+                    theme.accent,
+                    theme.border,
+                );
+            });
             ui.label(
                 RichText::new("Click any section below to inspect or edit.")
                     .font(FontId::proportional(12.0))
@@ -39,8 +49,8 @@ pub fn render(
             );
             ui.add_space(10.0);
 
-            // 1. Appearance & Theme (Collapsed by default)
-            let theme_hint = state.config.theme.clone();
+            // 1. Appearance & Theme (12 Color Palettes incl. Minecraft)
+            let theme_hint = format!("{} (12 palettes)", state.config.theme);
             render_dropdown_section(
                 ui,
                 state.settings_expanded.contains("appearance"),
@@ -53,12 +63,7 @@ pub fn render(
                     ui.horizontal_wrapped(|ui| {
                         for candidate in THEMES {
                             let selected = state.config.theme == candidate.name;
-                            let resp = if selected {
-                                primary_pill_btn(ui, theme, candidate.name, true)
-                            } else {
-                                secondary_pill_btn(ui, theme, candidate.name, true)
-                            };
-                            if resp.clicked() {
+                            if draw_theme_swatch_card(ui, candidate, theme, selected) {
                                 messages.push(AppMessage::SelectTheme(candidate.name.to_string()));
                             }
                         }
@@ -68,7 +73,7 @@ pub fn render(
 
             ui.add_space(8.0);
 
-            // 2. Sync & Startup (Collapsed by default)
+            // 2. Sync & Startup
             let refresh_lbl = if state.config.refresh_interval_secs == 0 {
                 "Manual".to_string()
             } else {
@@ -132,7 +137,7 @@ pub fn render(
 
             ui.add_space(8.0);
 
-            // 3. Bot Folder & Token Quota (Collapsed by default)
+            // 3. Bot Folder & Token Quota
             let backend_hint = state.snapshot.backend_label.clone();
             render_dropdown_section(
                 ui,
@@ -179,7 +184,7 @@ pub fn render(
 
             ui.add_space(8.0);
 
-            // 4. Secrets & .env Configuration (Collapsed by default)
+            // 4. Secrets & .env Configuration
             let secrets_hint = if state.show_secrets {
                 "Secrets Visible"
             } else {
@@ -283,7 +288,223 @@ pub fn render(
                     });
                 },
             );
+
+            ui.add_space(8.0);
+
+            // 5. About & GitHub Updates
+            let update_hint = match &state.update_status {
+                UpdateState::Idle => format!("v{APP_VERSION}"),
+                UpdateState::Checking => format!("v{APP_VERSION} • Checking..."),
+                UpdateState::UpToDate(tag) => format!("v{APP_VERSION} • Up to date ({tag})"),
+                UpdateState::UpdateAvailable(info) => {
+                    format!("v{APP_VERSION} -> {} available!", info.tag)
+                }
+                UpdateState::Failed(_) => format!("v{APP_VERSION} • Check updates"),
+            };
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("updates"),
+                "updates",
+                "About & Updates",
+                &update_hint,
+                theme,
+                messages,
+                |ui, messages| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("Installed Version: v{APP_VERSION}"))
+                                .strong(),
+                        );
+                        match &state.update_status {
+                            UpdateState::Checking => {
+                                badge_pill(
+                                    ui,
+                                    "Checking GitHub Releases...",
+                                    theme.bg_subtle,
+                                    theme.text_secondary,
+                                    theme.border,
+                                );
+                            }
+                            UpdateState::UpToDate(tag) => {
+                                badge_pill(
+                                    ui,
+                                    &format!("Up to date ({tag})"),
+                                    theme.bg_subtle,
+                                    theme.success,
+                                    theme.success,
+                                );
+                            }
+                            UpdateState::UpdateAvailable(info) => {
+                                badge_pill(
+                                    ui,
+                                    &format!("New release: {}", info.tag),
+                                    theme.select_bg,
+                                    theme.accent,
+                                    theme.accent,
+                                );
+                            }
+                            UpdateState::Failed(err) => {
+                                ui.label(
+                                    RichText::new(err)
+                                        .font(FontId::proportional(11.5))
+                                        .color(theme.text_secondary),
+                                );
+                            }
+                            UpdateState::Idle => {}
+                        }
+                    });
+
+                    if let UpdateState::UpdateAvailable(info) = &state.update_status {
+                        if !info.notes.trim().is_empty() {
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&info.notes)
+                                        .font(FontId::proportional(11.5))
+                                        .color(theme.text_secondary),
+                                )
+                                .wrap(),
+                            );
+                        }
+                    }
+
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let checking = matches!(state.update_status, UpdateState::Checking);
+                        if secondary_pill_btn(ui, theme, "Check for Updates", !checking).clicked() {
+                            messages.push(AppMessage::CheckForUpdates);
+                        }
+                        if let UpdateState::UpdateAvailable(info) = &state.update_status {
+                            if primary_pill_btn(
+                                ui,
+                                theme,
+                                &format!("Update Now ({})", info.tag),
+                                true,
+                            )
+                            .clicked()
+                            {
+                                messages.push(AppMessage::OpenUrl(info.download_url.clone()));
+                            }
+                            if secondary_pill_btn(ui, theme, "Release Notes", true).clicked() {
+                                messages.push(AppMessage::OpenUrl(info.html_url.clone()));
+                            }
+                        }
+                    });
+                },
+            );
+
+            ui.add_space(8.0);
+
+            // 6. Report Error / Bug to GitHub
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("report"),
+                "report",
+                "Report Error / Bug",
+                "Send issue to GitHub",
+                theme,
+                messages,
+                |ui, messages| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(
+                                "Spotted a bug or error? Fill this out to open a pre-filled GitHub issue directly on the project repository (no secrets included).",
+                            )
+                            .font(FontId::proportional(11.5))
+                            .color(theme.text_secondary),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(8.0);
+                    ui.label("Issue Title:");
+                    ui.add(
+                        TextEdit::singleline(&mut state.bug_title)
+                            .hint_text("e.g. Profiles list not loading")
+                            .desired_width((ui.available_width() - 8.0).max(200.0)),
+                    );
+                    ui.add_space(6.0);
+                    ui.label("What happened?");
+                    ui.add(
+                        TextEdit::multiline(&mut state.bug_details)
+                            .hint_text("Describe what went wrong and steps to reproduce...")
+                            .desired_rows(4)
+                            .desired_width((ui.available_width() - 8.0).max(200.0)),
+                    );
+                    ui.add_space(6.0);
+                    ui.checkbox(
+                        &mut state.bug_include_diag,
+                        "Include app version, OS, active theme & last DB error (no tokens/secrets)",
+                    );
+                    ui.add_space(8.0);
+                    if primary_pill_btn(ui, theme, "Send Report to GitHub", true).clicked() {
+                        messages.push(AppMessage::SubmitBugReport);
+                    }
+                },
+            );
         });
+}
+
+fn draw_theme_swatch_card(
+    ui: &mut Ui,
+    candidate: &ThemePalette,
+    active_theme: &ThemePalette,
+    selected: bool,
+) -> bool {
+    let label_galley = ui.painter().layout_no_wrap(
+        candidate.name.to_owned(),
+        FontId::proportional(12.0),
+        if selected {
+            active_theme.accent
+        } else {
+            active_theme.text_primary
+        },
+    );
+    let desired = Vec2::new((label_galley.size().x + 62.0).max(142.0), 34.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            resp.id.with("theme_hover"),
+            resp.hovered(),
+            0.12,
+        );
+        let fill = if selected {
+            active_theme.select_bg
+        } else if hover_t > 0.01 {
+            active_theme.btn_sec_hover
+        } else {
+            active_theme.bg_subtle
+        };
+        let border = if selected {
+            Stroke::new(1.5_f32, active_theme.accent)
+        } else {
+            Stroke::new(1.0_f32, active_theme.border)
+        };
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(10), fill);
+        ui.painter()
+            .rect_stroke(rect, CornerRadius::same(10), border, StrokeKind::Inside);
+
+        let cy = rect.center().y;
+        let swatches = [candidate.bg_app, candidate.bg_card, candidate.accent];
+        for (i, clr) in swatches.iter().enumerate() {
+            let cx = rect.left() + 14.0 + (i as f32) * 11.0;
+            ui.painter()
+                .circle_filled(egui::Pos2::new(cx, cy), 5.0, *clr);
+            ui.painter().circle_stroke(
+                egui::Pos2::new(cx, cy),
+                5.0,
+                Stroke::new(1.0_f32, active_theme.border),
+            );
+        }
+
+        ui.painter().galley(
+            egui::Pos2::new(rect.left() + 48.0, cy - label_galley.size().y * 0.5),
+            label_galley,
+            active_theme.text_primary,
+        );
+    }
+    resp.clicked()
 }
 
 #[allow(clippy::too_many_arguments)]

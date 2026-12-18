@@ -1,5 +1,6 @@
 use crate::domain::{
-    ChatRow, DbSnapshot, DiscordGuild, DiscordUserMeta, McWorld, ModelUsage, UserProfile,
+    ChatRow, DbSnapshot, DiscordGuild, DiscordUserMeta, McWorld, ModelUsage, UsagePoint,
+    UserProfile,
 };
 use crate::services::discord_api::{
     fetch_bot_guilds, resolve_channel_info, resolve_user_profile, ResolvedChannel,
@@ -156,6 +157,22 @@ impl BotRepository for PostgresRepository {
             snap.week_usage = rows.into_iter().map(map_pg_usage).collect();
         }
 
+        let history_since = today_ts - 89.0 * 86_400.0;
+        if let Ok(rows) = self.client.query(
+            "SELECT created_at, total_tokens::BIGINT, status_code::BIGINT \
+             FROM usage_logs WHERE created_at >= $1 ORDER BY created_at ASC LIMIT 5000",
+            &[&history_since],
+        ) {
+            snap.usage_history = rows
+                .into_iter()
+                .map(|r| UsagePoint {
+                    created_at: r.get(0),
+                    total_tokens: r.get(1),
+                    status_code: r.get(2),
+                })
+                .collect();
+        }
+
         Ok(snap)
     }
 
@@ -303,6 +320,22 @@ impl BotRepository for SqliteRepository {
             }
             if let Ok(rows) = ustmt.query_map([week_ts], map_sqlite_usage) {
                 snap.week_usage = rows.filter_map(Result::ok).collect();
+            }
+        }
+
+        let history_since = today_ts - 89.0 * 86_400.0;
+        if let Ok(mut hstmt) = self.conn.prepare(
+            "SELECT created_at, total_tokens, status_code \
+             FROM usage_logs WHERE created_at >= ?1 ORDER BY created_at ASC LIMIT 5000",
+        ) {
+            if let Ok(rows) = hstmt.query_map([history_since], |r| {
+                Ok(UsagePoint {
+                    created_at: r.get(0)?,
+                    total_tokens: r.get(1)?,
+                    status_code: r.get(2)?,
+                })
+            }) {
+                snap.usage_history = rows.filter_map(Result::ok).collect();
             }
         }
 

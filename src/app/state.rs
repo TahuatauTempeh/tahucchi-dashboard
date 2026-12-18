@@ -1,5 +1,6 @@
 use crate::domain::DbSnapshot;
 use crate::services::config_service::{AppConfig, EnvLine};
+use crate::services::github_service::ReleaseInfo;
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -60,6 +61,24 @@ pub enum ServerSubView {
     Users,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UsageRange {
+    Hours24,
+    Days7,
+    Days14,
+    Days30,
+    CustomDays(u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate(String),
+    UpdateAvailable(ReleaseInfo),
+    Failed(String),
+}
+
 pub struct AppState {
     pub config: AppConfig,
     pub active_route: Route,
@@ -74,6 +93,16 @@ pub struct AppState {
     pub dir_input: String,
     pub new_env_key: String,
     pub new_env_val: String,
+
+    // Usage graph state
+    pub usage_range: UsageRange,
+    pub usage_custom_days_input: String,
+
+    // Updater & Bug Report state
+    pub update_status: UpdateState,
+    pub bug_title: String,
+    pub bug_details: String,
+    pub bug_include_diag: bool,
 
     // Unified Servers (History + Users) view state
     pub selected_server_id: Option<String>,
@@ -110,6 +139,12 @@ impl AppState {
             dir_input,
             new_env_key: String::new(),
             new_env_val: String::new(),
+            usage_range: UsageRange::Days7,
+            usage_custom_days_input: "7".to_string(),
+            update_status: UpdateState::Idle,
+            bug_title: String::new(),
+            bug_details: String::new(),
+            bug_include_diag: true,
             selected_server_id: None,
             server_sub_view: ServerSubView::History,
             selected_channel: None,
