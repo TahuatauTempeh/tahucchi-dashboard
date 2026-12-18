@@ -57,7 +57,10 @@ impl TahucchiDashboardApp {
             let _ = startup_tx.send(check_latest_release());
         });
 
-        let music = MusicPlayer::new(config.music_volume, config.music_dir_override.clone());
+        let music = MusicPlayer::new(
+            config.effective_music_volume(),
+            config.music_dir_override.clone(),
+        );
         let mut state = AppState::new(config, env_lines);
         state.update_status = UpdateState::Checking;
         update::reload_mascot_frames(&mut state);

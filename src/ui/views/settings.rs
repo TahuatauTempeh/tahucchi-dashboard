@@ -83,6 +83,76 @@ pub fn render(
 
             ui.add_space(8.0);
 
+            // --- AUDIO & VOLUME ---
+            let audio_hint = format!(
+                "Master {:.0}%  •  Voice {:.0}%  •  Music {:.0}%",
+                state.config.master_volume * 100.0,
+                state.config.voice_volume * 100.0,
+                state.config.music_volume * 100.0
+            );
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("audio"),
+                "audio",
+                "Audio & Volume",
+                &audio_hint,
+                theme,
+                messages,
+                |ui, messages| {
+                    let mut master = state.config.master_volume;
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Master Volume ({:.0}%):", master * 100.0));
+                        if ui
+                            .add(egui::Slider::new(&mut master, 0.0..=1.0).show_value(false))
+                            .changed()
+                        {
+                            messages.push(AppMessage::SetMasterVolume(master));
+                        }
+                    });
+                    ui.add_space(4.0);
+
+                    let mut sound = state.config.sound_volume;
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Sound (SFX) ({:.0}%):", sound * 100.0));
+                        if ui
+                            .add(egui::Slider::new(&mut sound, 0.0..=1.0).show_value(false))
+                            .changed()
+                        {
+                            messages.push(AppMessage::SetSoundVolume(sound));
+                        }
+                    });
+                    ui.add_space(4.0);
+
+                    let mut voice = state.config.voice_volume;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("Voice (Tahucchi) ({:.0}%):", voice * 100.0));
+                        if ui
+                            .add(egui::Slider::new(&mut voice, 0.0..=1.0).show_value(false))
+                            .changed()
+                        {
+                            messages.push(AppMessage::SetVoiceVolume(voice));
+                        }
+                        if secondary_pill_btn(ui, theme, "Test", true).clicked() {
+                            messages.push(AppMessage::PlayLive2dVoice(1));
+                        }
+                    });
+                    ui.add_space(4.0);
+
+                    let mut music = state.config.music_volume;
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Music (BGM) ({:.0}%):", music * 100.0));
+                        if ui
+                            .add(egui::Slider::new(&mut music, 0.0..=1.0).show_value(false))
+                            .changed()
+                        {
+                            messages.push(AppMessage::MusicSetVolume(music));
+                        }
+                    });
+                },
+            );
+
+            ui.add_space(8.0);
+
             // --- 2. MASCOT / DANCING WIDGET ---
             let mascot_hint = if state.config.mascot_use_cube {
                 "Rotating 3D Cube".to_string()
@@ -319,8 +389,11 @@ pub fn render(
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.label("Tahucchi Folder:");
-                        let dir_w = (ui.available_width() - 210.0).max(120.0);
+                        let dir_w = (ui.available_width() - 16.0).max(160.0);
                         ui.add(TextEdit::singleline(&mut state.dir_input).desired_width(dir_w));
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
                         if secondary_pill_btn(ui, theme, "Browse...", !state.dialog_busy).clicked()
                         {
                             messages.push(AppMessage::PickBotFolder);

@@ -60,9 +60,22 @@ pub fn handle_message(
         AppMessage::MusicPrev => {
             music.prev_track();
         }
+        AppMessage::SetMasterVolume(vol) => {
+            state.config.master_volume = vol.clamp(0.0, 1.0);
+            music.set_volume(state.config.effective_music_volume());
+            let _ = state.config.save();
+        }
+        AppMessage::SetSoundVolume(vol) => {
+            state.config.sound_volume = vol.clamp(0.0, 1.0);
+            let _ = state.config.save();
+        }
+        AppMessage::SetVoiceVolume(vol) => {
+            state.config.voice_volume = vol.clamp(0.0, 1.0);
+            let _ = state.config.save();
+        }
         AppMessage::MusicSetVolume(vol) => {
             state.config.music_volume = vol.clamp(0.0, 1.0);
-            music.set_volume(state.config.music_volume);
+            music.set_volume(state.config.effective_music_volume());
             let _ = state.config.save();
         }
         AppMessage::MusicSeek(secs) => {
@@ -192,9 +205,11 @@ pub fn handle_message(
         }
         AppMessage::PlayLive2dVoice(idx) => {
             if !LIVE2D_VOICE_CLIPS.is_empty() {
-                let clip_idx = idx % LIVE2D_VOICE_CLIPS.len();
-                let vol = state.config.music_volume.max(0.75).clamp(0.0, 1.0);
-                voice_player.play_bytes(clip_idx, LIVE2D_VOICE_CLIPS[clip_idx], vol);
+                let vol = state.config.effective_voice_volume();
+                if vol > 0.001 {
+                    let clip_idx = idx % LIVE2D_VOICE_CLIPS.len();
+                    voice_player.play_bytes(clip_idx, LIVE2D_VOICE_CLIPS[clip_idx], vol);
+                }
             }
         }
         AppMessage::ClearLogs => {

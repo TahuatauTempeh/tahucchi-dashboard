@@ -10,7 +10,6 @@ use eframe::egui::{
     RichText, ScrollArea, Sense, Stroke, TextureOptions, Ui, Vec2,
 };
 use std::collections::VecDeque;
-use std::time::Instant;
 
 const LIVE2D_PORTRAIT_PNG: &[u8] = include_bytes!("../../../assets/tahucchi_live2d.png");
 pub(crate) const LIVE2D_PIXEL_RES: u32 = 50;
@@ -21,14 +20,16 @@ pub(crate) const LIVE2D_VOICE_CLIPS: &[&[u8]] = &[
     include_bytes!("../../../assets/voices/line_2.m4a"),
     include_bytes!("../../../assets/voices/line_3.m4a"),
     include_bytes!("../../../assets/voices/line_4.m4a"),
+    include_bytes!("../../../assets/voices/line_5.m4a"),
 ];
 
 const LIVE2D_SPEECHES: &[&str] = &[
-    "Move your mouse near me, or click to poke!",
-    "All tokens & chats synced cleanly~",
-    "Hey!! Careful poking my cheeks!",
-    "Feeling playful today~",
-    "Scroll down for stats, or open the bottom docks anytime!",
+    "...Oh. What are you staring at?",
+    "Ah—! ...What? Don't poke me out of nowhere.",
+    "Eek—! Hey... watch where you're clicking.",
+    "Hmph... do you really have nothing better to do?",
+    "Tch... poke me again and I'm ignoring you.",
+    "Ngh... you're annoying, you know that?",
 ];
 
 // --- OVERVIEW VIEW ---
@@ -196,10 +197,6 @@ fn render_live2d_hero(
                 format!("mood: {}", state.snapshot.mood)
             };
             badge_pill(ui, &mood_text, theme.bg_subtle, theme.accent, theme.border);
-
-            if secondary_pill_btn(ui, theme, "Test Blink", true).clicked() {
-                state.live2d_manual_blink_at = Some(Instant::now());
-            }
         });
 
         ui.add_space(8.0);
@@ -317,7 +314,7 @@ fn paint_live2d_stage(ui: &Ui, stage_rect: Rect, state: &mut AppState, theme: &T
     let look_y = state.live2d_look[1];
     let poke = state.live2d_poke_amp;
 
-    let (blink_amt, happy_poke) = compute_blink_state(state, t, poke);
+    let (blink_amt, happy_poke) = compute_blink_state(t, poke);
     let frame_idx = select_blink_frame_index(state.live2d_textures.len(), blink_amt, happy_poke);
     let Some(tex) = state.live2d_textures.get(frame_idx) else {
         return;
@@ -392,32 +389,20 @@ fn paint_live2d_stage(ui: &Ui, stage_rect: Rect, state: &mut AppState, theme: &T
     }
 }
 
-fn compute_blink_state(state: &AppState, t: f32, poke: f32) -> (f32, bool) {
+fn compute_blink_state(t: f32, poke: f32) -> (f32, bool) {
     let blink_phase = t % 3.4;
     let auto_blink = if blink_phase > 3.10 {
         ease_blink((blink_phase - 3.10) / 0.30)
     } else {
         0.0
     };
-    let manual_blink = state
-        .live2d_manual_blink_at
-        .map(|at| {
-            let secs = at.elapsed().as_secs_f32();
-            if secs <= 0.32 {
-                ease_blink(secs / 0.32)
-            } else {
-                0.0
-            }
-        })
-        .unwrap_or(0.0);
     let poke_squint = if poke > 0.15 {
         (poke * 1.15).powf(0.9).min(1.0)
     } else {
         0.0
     };
-    let blink_amt = auto_blink.max(manual_blink).max(poke_squint);
-    let happy_poke =
-        poke_squint > 0.2 && poke_squint >= auto_blink && poke_squint >= manual_blink;
+    let blink_amt = auto_blink.max(poke_squint);
+    let happy_poke = poke_squint > 0.2 && poke_squint >= auto_blink;
     (blink_amt, happy_poke)
 }
 
