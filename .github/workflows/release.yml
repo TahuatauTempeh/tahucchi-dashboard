@@ -47,10 +47,22 @@ jobs:
             libssl-dev \
             pkg-config
 
+      - name: Resolve release version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          fi
+          echo "RELEASE_VERSION=${VERSION:-0.1.0}" >> "$GITHUB_ENV"
+
       - name: Run unit tests
         run: cargo test --locked
 
       - name: Build release binary
+        env:
+          TAHU_RELEASE_VERSION: ${{ env.RELEASE_VERSION }}
         run: cargo build --release --locked
 
       - name: Package macOS portable app
@@ -75,7 +87,7 @@ jobs:
           sips -z 1024 1024 assets/app_icon.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null
           iconutil -c icns "$ICONSET" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
 
-          cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
+          cat > "$APP_DIR/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -87,9 +99,9 @@ jobs:
             <key>CFBundleIdentifier</key>
             <string>com.tahucchi.dashboard</string>
             <key>CFBundleVersion</key>
-            <string>0.1.0</string>
+            <string>${RELEASE_VERSION}</string>
             <key>CFBundleShortVersionString</key>
-            <string>0.1.0</string>
+            <string>${RELEASE_VERSION}</string>
             <key>CFBundleExecutable</key>
             <string>tahucchi-dashboard</string>
             <key>CFBundleIconFile</key>

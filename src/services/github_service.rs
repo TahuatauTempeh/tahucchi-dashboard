@@ -6,7 +6,10 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::process::Command;
 use std::time::Duration;
 
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_VERSION: &str = match option_env!("TAHU_RELEASE_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 pub const GITHUB_REPO: &str = "TahuatauTempeh/tahucchi-dashboard";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
