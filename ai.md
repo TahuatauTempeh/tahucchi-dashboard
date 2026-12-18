@@ -4,12 +4,12 @@ Pure Rust (`eframe` / `egui`) native desktop control dashboard (**Tahu**) for **
 
 ## Structure
 - `src/main.rs` — thin `eframe::run_native` entrypoint (`Tahu`, `1140×740`) with `load_app_icon()` wiring the runtime window/dock icon from `assets/app_icon.png`
-- `build.rs` — compiles `assets/app_icon.ico` into a Win32 resource via Windows SDK `rc.exe` when building on Windows targets (skipped gracefully if `rc.exe` is unavailable)
+- `build.rs` — tracks `TAHU_RELEASE_VERSION` env changes and compiles `assets/app_icon.ico` into a Win32 resource via Windows SDK `rc.exe` when building on Windows targets (skipped gracefully if `rc.exe` is unavailable)
 - `src/domain/` — `models.rs` pure domain data types (`ChatRow`, `UserProfile`, `DiscordUserMeta`, `DiscordGuild`, `McWorld`, `ModelUsage`, `UsagePoint`, `DbSnapshot`, `LogLine`)
 - `src/services/` — infrastructure & repositories:
   - `db_repository.rs` (`trait BotRepository`, `PostgresRepository`, `SqliteRepository`, `DbWorker` with transparent one-shot auto-reconnect on idle pooler drops, cached Discord guilds, channels, user/avatar enrichment, and 90-day `usage_history`)
   - `discord_api.rs` (`fetch_bot_guilds`, `resolve_channel_info`, `resolve_user_profile` + PNG icon/avatar decoding via `image` over TLS using `DISCORD_TOKEN`)
-  - `github_service.rs` (`APP_VERSION`, `check_latest_release` against GitHub Releases API, `build_bug_report_url` for GitHub Issues, `open_in_browser`)
+  - `github_service.rs` (`APP_VERSION` preferring compile-time `TAHU_RELEASE_VERSION` with `Cargo.toml` fallback, `check_latest_release` against GitHub Releases API, `build_bug_report_url` for GitHub Issues, `open_in_browser`)
   - `music_service.rs` (`MusicPlayer` using persistent stdin/stdout `AVAudioPlayer` JXA on macOS / PowerShell `MediaPlayer` on Windows for live volume without restarting, pause/resume, seek slider + `m:ss` timestamps, and `pick_folder_dialog()`)
   - `mascot_service.rs` (`load_default_mascot_frames`, `load_mascot_frames`, pure-Rust GIF87a/89a LZW decoder, corner chroma-key background removal, `outline_only_rgba` with adjustable intensity, nearest-neighbor pixelation with configurable pixel grid, native file chooser)
   - `config_service.rs` (`AppConfig` stored in per-user app data when packaged with legacy exe-dir fallback, defaulting to `Tahu Cream`, incl. `refresh_interval_secs`, `default_tab`, `fetch_discord_meta`, mascot & music folder settings, `EnvLine`, `.env` parser/writer/upserter with secret masking)
@@ -19,7 +19,7 @@ Pure Rust (`eframe` / `egui`) native desktop control dashboard (**Tahu**) for **
 - `assets/logo.png`, `assets/app_icon.png`, `assets/app_icon.ico`, `assets/mascot/default_dance.gif`, & `assets/music/` — embedded Tahu brand logo, 1024×1024 & multi-size `.ico` app icons (in default `Tahu Cream` palette), bundled transparent dancing character GIF, and music folder (plus custom user folder picker)
 - `.github/pull_request_template.md` — mandatory PR summary (`what changes:`) and verification checkboxes (`tests:`)
 - `.github/workflows/ci.yml` — runs `pr-template-check` on PRs and `cargo test --locked` on `ubuntu-latest`
-- `.github/workflows/release.yml` — runs `cargo test --locked`, generates `AppIcon.icns` into `Tahu.app` on macOS, and builds `macOS-arm64`, `Windows-x64`, and `Linux-x64` GitHub Releases on user-pushed `v*` tags or `workflow_dispatch`
+- `.github/workflows/release.yml` — resolves the git tag version (`RELEASE_VERSION`), injects `TAHU_RELEASE_VERSION` into `cargo build --release --locked` and macOS `Info.plist`, runs `cargo test --locked`, generates `AppIcon.icns` into `Tahu.app` on macOS, and builds `macOS-arm64`, `Windows-x64`, and `Linux-x64` GitHub Releases on user-pushed `v*` tags or `workflow_dispatch`
 - `docs/CONTRIBUTING.md` — branch naming prefixes (`feat/`, `fix/`, `docs/`, `refactor/`, `test/`, `chore/`, `hotfix/`), PR checklist, and local `/tmp` preview command
 
 ## Git & Release Workflow Rules

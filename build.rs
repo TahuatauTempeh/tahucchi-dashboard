@@ -6,6 +6,7 @@ use std::process::Command;
 // --- BUILD SCRIPT (WINDOWS EXE ICON) ---
 fn main() {
     println!("cargo:rerun-if-changed=assets/app_icon.ico");
+    println!("cargo:rerun-if-env-changed=TAHU_RELEASE_VERSION");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_windows_icon();
