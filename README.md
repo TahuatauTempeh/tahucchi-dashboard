@@ -27,6 +27,7 @@ cargo build --release
 ## Documentation
 
 - [Architecture & Project Structure](docs/architecture.md) — Module layout, background DB worker, and UI design.
+- [Contributing & Branch Rules](docs/CONTRIBUTING.md) — Branch naming conventions, PR checklist, and CI workflow.
 - [AI Agent Guide](ai.md) — Codebase map and release workflow notes.
 - [Security Policy](SECURITY.md) — Private vulnerability reporting and credential rules.
 - [License](LICENSE.md) — MIT License.

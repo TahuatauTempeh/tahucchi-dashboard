@@ -95,7 +95,11 @@ pub fn render(ui: &mut Ui, state: &AppState, theme: &ThemePalette) {
                 .color(theme.text_secondary),
             );
         } else {
-            draw_usage_table(ui, theme, &state.snapshot.week_usage);
+            egui::ScrollArea::horizontal()
+                .id_salt("usage_table_hscroll")
+                .show(ui, |ui| {
+                    draw_usage_table(ui, theme, &state.snapshot.week_usage);
+                });
         }
     });
 }

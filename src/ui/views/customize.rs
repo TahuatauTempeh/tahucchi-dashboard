@@ -14,6 +14,7 @@ pub fn render(
     messages: &mut Vec<AppMessage>,
 ) {
     ScrollArea::vertical().show(ui, |ui| {
+        ui.set_width(ui.available_width().max(260.0));
         theme.card_frame().show(ui, |ui| {
             ui.label(
                 RichText::new("Live Mood Override")
@@ -54,7 +55,8 @@ pub fn render(
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label("Tahucchi Folder:");
-                ui.add(TextEdit::singleline(&mut state.dir_input).desired_width(420.0));
+                let dir_w = (ui.available_width() - 12.0).max(160.0);
+                ui.add(TextEdit::singleline(&mut state.dir_input).desired_width(dir_w));
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {

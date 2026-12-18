@@ -10,8 +10,13 @@ Pure Rust (`eframe` / `egui`) native desktop control dashboard for **Tahucchi Bo
   - `config_service.rs` (`AppConfig`, `EnvLine`, `.env` parser/writer with secret masking)
   - `process_service.rs` (`BotRunner` local `bot.py` runner & log ring buffer)
 - `src/app/` — MVU core (`state.rs`, `message.rs`, `update.rs`, `mod.rs`)
-- `src/ui/` — Pebble UI layer (`fonts.rs` Monocraft loader with CJK/emoji fallback, `theme.rs`, `components.rs`, `format.rs`, `mod.rs` centered nav + `Wispbyte: Online`/`Local Mac` status, `views/{overview,customize,history,profiles,usage}.rs`)
+- `src/ui/` — Pebble UI layer (`fonts.rs` Monocraft loader with system CJK fallback `SystemCJK`, `theme.rs`, `components.rs`, `format.rs`, `mod.rs` centered nav + `Wispbyte: Online`/`Local Mac` status, `views/{overview,customize,history,profiles,usage}.rs`)
+- `.github/pull_request_template.md` — mandatory PR summary (`what changes:`) and verification checkboxes (`tests:`)
+- `.github/workflows/ci.yml` — runs `pr-template-check` on PRs and `cargo test --locked` on `ubuntu-latest`
 - `.github/workflows/release.yml` — runs `cargo test --locked` + builds `macOS-arm64`, `Windows-x64`, and `Linux-x64` GitHub Releases on user-pushed `v*` tags or `workflow_dispatch`
+- `docs/CONTRIBUTING.md` — branch naming prefixes (`feat/`, `fix/`, `docs/`, `refactor/`, `test/`, `chore/`, `hotfix/`), PR checklist, and local `/tmp` preview command
 
-## Release Builds (GitHub Actions)
-Local `target/` builds are avoided to keep Mac disk usage light; the user decides when to create/push `v*` tags (never auto-tag). For temporary offline checks, use `CARGO_TARGET_DIR="/tmp/tahucchi-dash-check" cargo test --offline` and delete `/tmp/tahucchi-dash-check` afterward.
+## Git & Release Workflow Rules
+- **Branch first:** Always create a prefixed branch (`feat/...`, `fix/...`, `docs/...`, `refactor/...`, `test/...`, `chore/...`, `hotfix/...`) before making edits; never commit directly to `main`.
+- **Push & tags:** Never run `git push` or create/push `v*` tags unless the user explicitly asks.
+- **No persistent local `target/` builds:** Local `target/` builds are avoided to keep Mac disk usage light. For temporary offline checks, run `CARGO_TARGET_DIR="/tmp/tahucchi-dash-check" cargo test --offline` and delete `/tmp/tahucchi-dash-check` afterward.
