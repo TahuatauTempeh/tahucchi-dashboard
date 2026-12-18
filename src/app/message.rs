@@ -34,7 +34,6 @@ pub enum AppMessage {
     StopBot,
     ToggleOverviewPopup(OverviewPopup),
     CloseOverviewPopup,
-    SetLive2dPixelated(bool),
     SetLive2dPixelRes(u32),
     ClearLogs,
     SelectCustomizeSection(CustomizeSection),

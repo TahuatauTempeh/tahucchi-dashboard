@@ -193,30 +193,23 @@ fn render_live2d_hero(
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if state.config.live2d_pixelated {
-                    let mut px_res = state.config.live2d_pixel_res;
-                    ui.label(
-                        RichText::new(format!("{px_res}px"))
-                            .font(FontId::proportional(11.5))
-                            .color(theme.text_secondary),
-                    );
-                    if ui
-                        .add(egui::Slider::new(&mut px_res, 48..=140).show_value(false))
-                        .changed()
-                    {
-                        messages.push(AppMessage::SetLive2dPixelRes(px_res));
-                    }
-                    ui.label(
-                        RichText::new("Grid:")
-                            .font(FontId::proportional(11.5))
-                            .color(theme.text_secondary),
-                    );
+                let mut px_res = state.config.live2d_pixel_res.clamp(40, 120);
+                ui.label(
+                    RichText::new(format!("{px_res}px"))
+                        .font(FontId::proportional(11.5))
+                        .color(theme.text_secondary),
+                );
+                if ui
+                    .add(egui::Slider::new(&mut px_res, 40..=120).show_value(false))
+                    .changed()
+                {
+                    messages.push(AppMessage::SetLive2dPixelRes(px_res));
                 }
-
-                let mut pixelated = state.config.live2d_pixelated;
-                if ui.checkbox(&mut pixelated, "Pixel Filter").changed() {
-                    messages.push(AppMessage::SetLive2dPixelated(pixelated));
-                }
+                ui.label(
+                    RichText::new("Grid:")
+                        .font(FontId::proportional(11.5))
+                        .color(theme.text_secondary),
+                );
             });
         });
 
@@ -488,7 +481,7 @@ pub(crate) fn detect_eye_mask(
 
     let x0 = ((w as f32 * x_min_f).floor() as isize).clamp(0, w as isize - 1) as usize;
     let x1 = ((w as f32 * x_max_f).ceil() as isize).clamp(x0 as isize, w as isize - 1) as usize;
-    let y0 = ((h as f32 * y_min_f).floor() as isize).clamp(0, h as isize - 1) as usize;
+    let y0 = ((h as f32 * y_min_f).round() as isize).clamp(0, h as isize - 1) as usize;
     let y1 = ((h as f32 * y_max_f).ceil() as isize).clamp(y0 as isize, h as isize - 1) as usize;
 
     let sx_pref = ((w as f32 * seed_fx).round() as isize).clamp(x0 as isize, x1 as isize) as usize;
@@ -577,68 +570,67 @@ fn paint_eye_mask_blink(
 ) {
     let mut min_x = w;
     let mut max_x = 0usize;
-    let mut col_top = vec![usize::MAX; w];
-    let mut col_bot = vec![0usize; w];
+    let mut eye_top = h;
+    let mut eye_bot = 0usize;
 
     for y in 0..h {
         for x in 0..w {
             if mask[y * w + x] {
                 min_x = min_x.min(x);
                 max_x = max_x.max(x);
-                col_top[x] = col_top[x].min(y);
-                col_bot[x] = col_bot[x].max(y);
+                eye_top = eye_top.min(y);
+                eye_bot = eye_bot.max(y);
             }
         }
     }
 
-    if min_x > max_x {
+    if min_x > max_x || eye_top > eye_bot {
         return;
     }
 
+    let top_skin = sample_bridge_skin(src, w, h, [0xCE, 0xA4, 0xAE]);
+    let eye_h = (eye_bot - eye_top + 1) as f32;
+    let span_y = (eye_bot - eye_top).max(1) as f32;
     let mid_x = (min_x + max_x) as f32 * 0.5;
     let half_w = ((max_x - min_x) as f32 * 0.5).max(1.0);
 
     for x in min_x..=max_x {
-        let top_y = col_top[x];
-        let bot_y = col_bot[x];
-        if top_y > bot_y {
-            continue;
-        }
-
-        let top_skin = sample_skin_vertical(src, mask, w, h, x, top_y, -1, [0xCE, 0xA4, 0xAE]);
-        let bot_skin = sample_skin_vertical(src, mask, w, h, x, bot_y, 1, [0xD2, 0x9E, 0xA6]);
-
+        let bot_skin = sample_skin_below(src, mask, w, h, x, eye_bot, [0xD4, 0x9C, 0xA3]);
         let u = ((x as f32 - mid_x) / half_w).clamp(-1.0, 1.0);
         let arch = (1.0 - u * u).max(0.0);
-        let col_h = (bot_y - top_y + 1) as f32;
         let curve_dip = if happy_poke {
-            -col_h * 0.14 * blink_amt
+            -eye_h * 0.12 * blink_amt
         } else {
-            col_h * 0.10 * blink_amt
+            eye_h * 0.08 * blink_amt
         };
 
-        let upper_y = (top_y as f32 + col_h * 0.68 * blink_amt + curve_dip * arch)
-            .clamp(top_y as f32, bot_y as f32);
-        let lower_y = (bot_y as f32 - col_h * 0.24 * blink_amt * arch.powf(0.8))
-            .clamp(upper_y, bot_y as f32);
+        let upper_y = (eye_top as f32 + eye_h * 0.70 * blink_amt + curve_dip * arch)
+            .clamp(eye_top as f32, eye_bot as f32);
+        let lower_y = if blink_amt >= 0.90 {
+            upper_y
+        } else {
+            (eye_bot as f32 - eye_h * 0.30 * blink_amt * arch.powf(0.75))
+                .clamp(upper_y, eye_bot as f32)
+        };
         let lash_y = upper_y.round() as usize;
 
-        for y in top_y..=bot_y {
+        for y in eye_top..=eye_bot {
             if !mask[y * w + x] {
                 continue;
             }
             let p = (y * w + x) * 4;
-            if blink_amt >= 0.25 && y == lash_y {
+            if blink_amt >= 0.25 && y == lash_y && u.abs() <= 0.85 {
                 dst[p] = 0x47;
                 dst[p + 1] = 0x30;
                 dst[p + 2] = 0x2C;
                 dst[p + 3] = 255;
-            } else if (y as f32) < upper_y {
-                dst[p] = top_skin[0];
-                dst[p + 1] = top_skin[1];
-                dst[p + 2] = top_skin[2];
+            } else if (y as f32) <= upper_y {
+                let t_vert = ((y - eye_top) as f32 / span_y).clamp(0.0, 1.0);
+                dst[p] = lerp_u8(top_skin[0], bot_skin[0], t_vert);
+                dst[p + 1] = lerp_u8(top_skin[1], bot_skin[1], t_vert);
+                dst[p + 2] = lerp_u8(top_skin[2], bot_skin[2], t_vert);
                 dst[p + 3] = 255;
-            } else if (y as f32) > lower_y {
+            } else if (y as f32) >= lower_y {
                 dst[p] = bot_skin[0];
                 dst[p + 1] = bot_skin[1];
                 dst[p + 2] = bot_skin[2];
@@ -648,34 +640,49 @@ fn paint_eye_mask_blink(
     }
 }
 
-fn sample_skin_vertical(
-    src: &[u8],
-    mask: &[bool],
-    w: usize,
-    h: usize,
-    x: usize,
-    edge_y: usize,
-    step: isize,
-    fallback: [u8; 3],
-) -> [u8; 3] {
-    for off in 1..=4isize {
-        let sy = edge_y as isize + step * off;
-        if sy < 0 || sy >= h as isize {
-            break;
-        }
-        let uy = sy as usize;
-        if mask[uy * w + x] {
-            continue;
-        }
-        let p = (uy * w + x) * 4;
-        if src[p] > 170 {
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+}
+
+fn sample_bridge_skin(src: &[u8], w: usize, h: usize, fallback: [u8; 3]) -> [u8; 3] {
+    let bx = ((w as f32 * 0.48).round() as usize).min(w.saturating_sub(1));
+    let by = ((h as f32 * 0.44).round() as usize).min(h.saturating_sub(1));
+    for dx in 0..=2isize {
+        let sx = (bx as isize + dx).clamp(0, w.saturating_sub(1) as isize) as usize;
+        let p = (by * w + sx) * 4;
+        if src[p] > 180 && (src[p] as i32 - src[p + 2] as i32) > 15 {
             return [src[p], src[p + 1], src[p + 2]];
         }
     }
     fallback
 }
 
-/// Decodes, detects both eyes on the active pixel grid, and caches 6 pre-baked blink textures.
+fn sample_skin_below(
+    src: &[u8],
+    mask: &[bool],
+    w: usize,
+    h: usize,
+    x: usize,
+    eye_bot: usize,
+    fallback: [u8; 3],
+) -> [u8; 3] {
+    for off in 1..=3usize {
+        let uy = eye_bot + off;
+        if uy >= h {
+            break;
+        }
+        if mask[uy * w + x] {
+            continue;
+        }
+        let p = (uy * w + x) * 4;
+        if src[p] > 175 && (src[p] as i32 - src[p + 2] as i32) > 12 {
+            return [src[p], src[p + 1], src[p + 2]];
+        }
+    }
+    fallback
+}
+
+/// Decodes, detects both eyes on the active pixel grid, and caches 6 pre-baked pixelated blink frames.
 fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
     if state.live2d_rgba.is_none() {
         if let Ok(decoded) = image::load_from_memory(LIVE2D_PORTRAIT_PNG) {
@@ -685,7 +692,7 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
         }
     }
 
-    let wanted_key = (state.config.live2d_pixelated, state.config.live2d_pixel_res);
+    let wanted_key = state.config.live2d_pixel_res.clamp(40, 120);
     if !state.live2d_textures.is_empty() && state.live2d_tex_key == wanted_key {
         return;
     }
@@ -694,26 +701,21 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
         return;
     };
 
-    let (w, h, base_rgba, opts) = if wanted_key.0 {
-        let target_h = wanted_key.1.clamp(48, 140) as usize;
-        let target_w = ((src_w * target_h) / src_h.max(1)).max(40);
-        let mut out = vec![0u8; target_w * target_h * 4];
-        for y in 0..target_h {
-            let sy = (y * src_h) / target_h;
-            for x in 0..target_w {
-                let sx = (x * src_w) / target_w;
-                let si = (sy * src_w + sx) * 4;
-                let di = (y * target_w + x) * 4;
-                out[di..di + 4].copy_from_slice(&src_rgba[si..si + 4]);
-            }
+    let h = wanted_key as usize;
+    let w = ((src_w * h) / src_h.max(1)).max(40);
+    let mut base_rgba = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let sy = (y * src_h) / h;
+        for x in 0..w {
+            let sx = (x * src_w) / w;
+            let si = (sy * src_w + sx) * 4;
+            let di = (y * w + x) * 4;
+            base_rgba[di..di + 4].copy_from_slice(&src_rgba[si..si + 4]);
         }
-        (target_w, target_h, out, TextureOptions::NEAREST)
-    } else {
-        (src_w, src_h, src_rgba.clone(), TextureOptions::LINEAR)
-    };
+    }
 
-    let left_mask = detect_eye_mask(&base_rgba, w, h, 0.365, 0.48, 0.29, 0.44, 0.37, 0.57);
-    let right_mask = detect_eye_mask(&base_rgba, w, h, 0.630, 0.48, 0.55, 0.71, 0.37, 0.57);
+    let left_mask = detect_eye_mask(&base_rgba, w, h, 0.365, 0.48, 0.29, 0.44, 0.375, 0.57);
+    let right_mask = detect_eye_mask(&base_rgba, w, h, 0.625, 0.48, 0.55, 0.71, 0.375, 0.57);
 
     let specs = [
         (0.0_f32, false),
@@ -734,7 +736,11 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
                 bake_blink_frame(&base_rgba, w, h, &left_mask, &right_mask, *amt, *happy)
             };
             let img = ColorImage::from_rgba_unmultiplied([w, h], &frame_rgba);
-            ctx.load_texture(format!("tahucchi_live2d_blink_{idx}"), img, opts)
+            ctx.load_texture(
+                format!("tahucchi_live2d_blink_{idx}"),
+                img,
+                TextureOptions::NEAREST,
+            )
         })
         .collect();
     state.live2d_tex_key = wanted_key;
@@ -1148,32 +1154,44 @@ mod tests {
         let (sw, sh) = (decoded.width() as usize, decoded.height() as usize);
         let src_raw = decoded.into_raw();
 
-        let (w, h) = (168usize, 84usize);
-        let mut small = vec![0u8; w * h * 4];
-        for y in 0..h {
-            let sy = (y * sh) / h;
-            for x in 0..w {
-                let sx = (x * sw) / w;
-                let si = (sy * sw + sx) * 4;
-                let di = (y * w + x) * 4;
-                small[di..di + 4].copy_from_slice(&src_raw[si..si + 4]);
+        for target_h in [48usize, 84usize] {
+            let (w, h) = (target_h * 2, target_h);
+            let mut small = vec![0u8; w * h * 4];
+            for y in 0..h {
+                let sy = (y * sh) / h;
+                for x in 0..w {
+                    let sx = (x * sw) / w;
+                    let si = (sy * sw + sx) * 4;
+                    let di = (y * w + x) * 4;
+                    small[di..di + 4].copy_from_slice(&src_raw[si..si + 4]);
+                }
             }
-        }
 
-        let left = detect_eye_mask(&small, w, h, 0.365, 0.48, 0.29, 0.44, 0.37, 0.57);
-        let right = detect_eye_mask(&small, w, h, 0.630, 0.48, 0.55, 0.71, 0.37, 0.57);
-        assert!(left.iter().filter(|&&m| m).count() > 80);
-        assert!(right.iter().filter(|&&m| m).count() > 80);
+            let left = detect_eye_mask(&small, w, h, 0.365, 0.48, 0.29, 0.44, 0.375, 0.57);
+            let right = detect_eye_mask(&small, w, h, 0.625, 0.48, 0.55, 0.71, 0.375, 0.57);
+            let min_count = if target_h == 48 { 40 } else { 80 };
+            assert!(left.iter().filter(|&&m| m).count() > min_count);
+            assert!(right.iter().filter(|&&m| m).count() > min_count);
 
-        let closed = bake_blink_frame(&small, w, h, &left, &right, 1.0, false);
-        let mut changed = 0usize;
-        for idx in 0..(w * h) {
-            let p = idx * 4;
-            if closed[p..p + 4] != small[p..p + 4] {
-                assert!(left[idx] || right[idx], "blink modified pixel outside eye masks");
-                changed += 1;
+            if target_h == 48 {
+                let eyebrow_row_end = 18 * w;
+                assert!(left[..eyebrow_row_end].iter().all(|&m| !m));
+                assert!(right[..eyebrow_row_end].iter().all(|&m| !m));
             }
+
+            let closed = bake_blink_frame(&small, w, h, &left, &right, 1.0, false);
+            let mut changed = 0usize;
+            for idx in 0..(w * h) {
+                let p = idx * 4;
+                if closed[p..p + 4] != small[p..p + 4] {
+                    assert!(left[idx] || right[idx], "blink modified pixel outside eye masks");
+                    let is_lash = closed[p] == 0x47 && closed[p + 1] == 0x30 && closed[p + 2] == 0x2C;
+                    let is_skin = closed[p] > 180;
+                    assert!(is_lash || is_skin, "unexpected pixel inside closed eye");
+                    changed += 1;
+                }
+            }
+            assert!(changed > min_count);
         }
-        assert!(changed > 80);
     }
 }

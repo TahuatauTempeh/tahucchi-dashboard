@@ -186,13 +186,8 @@ pub fn handle_message(
         AppMessage::CloseOverviewPopup => {
             state.overview_popup = None;
         }
-        AppMessage::SetLive2dPixelated(enabled) => {
-            state.config.live2d_pixelated = enabled;
-            state.live2d_textures.clear();
-            let _ = state.config.save();
-        }
         AppMessage::SetLive2dPixelRes(res) => {
-            state.config.live2d_pixel_res = res.clamp(48, 140);
+            state.config.live2d_pixel_res = res.clamp(40, 120);
             state.live2d_textures.clear();
             let _ = state.config.save();
         }

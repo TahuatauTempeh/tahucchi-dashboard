@@ -141,7 +141,7 @@ pub struct AppState {
     pub overview_popup: Option<OverviewPopup>,
     pub live2d_rgba: Option<(usize, usize, Vec<u8>)>,
     pub live2d_textures: Vec<egui::TextureHandle>,
-    pub live2d_tex_key: (bool, u32),
+    pub live2d_tex_key: u32,
     pub live2d_look: [f32; 2],
     pub live2d_poke_amp: f32,
     pub live2d_manual_blink_at: Option<Instant>,
@@ -157,7 +157,7 @@ impl AppState {
         let budget_input = config.daily_token_budget.to_string();
         let dir_input = config.tahucchi_dir.clone();
         let initial_route = Route::from_name(&config.default_tab);
-        let live2d_tex_key = (config.live2d_pixelated, config.live2d_pixel_res);
+        let live2d_tex_key = config.live2d_pixel_res.clamp(40, 120);
         Self {
             config,
             active_route: initial_route,

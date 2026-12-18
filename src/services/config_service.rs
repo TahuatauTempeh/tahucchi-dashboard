@@ -47,7 +47,7 @@ fn default_live2d_pixelated() -> bool {
 }
 
 fn default_live2d_pixel_res() -> u32 {
-    84
+    56
 }
 
 // --- APP CONFIGURATION ---
@@ -80,6 +80,7 @@ pub struct AppConfig {
     pub mascot_pixel_res: u32,
     #[serde(default = "default_custom_pixel_cursor")]
     pub custom_pixel_cursor: bool,
+    #[allow(dead_code)]
     #[serde(default = "default_live2d_pixelated")]
     pub live2d_pixelated: bool,
     #[serde(default = "default_live2d_pixel_res")]
