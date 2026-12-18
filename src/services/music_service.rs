@@ -271,7 +271,8 @@ impl MusicPlayer {
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, 1.0);
         if self.child.is_some() {
-            let _ = self.send_command(&format!("vol {:.3}", self.volume));
+            let gain = perceptual_gain(self.volume);
+            let _ = self.send_command(&format!("vol {gain:.3}"));
         }
     }
 
@@ -324,7 +325,9 @@ impl MusicPlayer {
         self.fallback_started_at = Instant::now();
         self.last_stat_poll = Instant::now();
 
-        if let Ok(mut child) = spawn_audio_process(&track, self.volume, start_secs.max(0.0)) {
+        if let Ok(mut child) =
+            spawn_audio_process(&track, perceptual_gain(self.volume), start_secs.max(0.0))
+        {
             self.child_stdin = child.stdin.take();
             if let Some(stdout) = child.stdout.take() {
                 let metrics_ref = Arc::clone(&self.metrics);
@@ -448,6 +451,7 @@ const fn supports_live_stdin() -> bool {
 const MACOS_JXA_PLAYER: &str = r#"
 ObjC.import("AVFoundation");
 ObjC.import("Foundation");
+ObjC.import("stdlib");
 var env = $.NSProcessInfo.processInfo.environment;
 var path = env.objectForKey("TAHU_AUDIO_PATH").js;
 var vol = parseFloat(env.objectForKey("TAHU_AUDIO_VOL").js || "0.5");
@@ -486,7 +490,7 @@ while (true) {
             report();
         } else if (line.indexOf("vol ") === 0) {
             var v = parseFloat(line.slice(4));
-            if (!isNaN(v)) player.volume = Math.max(0, Math.min(1, v));
+            if (!isNaN(v)) player.setVolume(Math.max(0, Math.min(1, v)));
         } else if (line.indexOf("seek ") === 0) {
             var s = parseFloat(line.slice(5));
             if (!isNaN(s)) {
@@ -551,6 +555,13 @@ while ($true) {
 }
 "#;
 
+/// Maps a linear `[0.0, 1.0]` UI slider value to perceptual audio gain (`v^2`)
+/// so volume adjustments remain responsive across the full slider range.
+pub(crate) fn perceptual_gain(volume: f32) -> f32 {
+    let v = volume.clamp(0.0, 1.0);
+    v * v
+}
+
 fn spawn_audio_process(path: &Path, volume: f32, start_secs: f64) -> std::io::Result<Child> {
     #[cfg(target_os = "macos")]
     {
@@ -602,10 +613,11 @@ fn spawn_audio_process(path: &Path, volume: f32, start_secs: f64) -> std::io::Re
     }
 }
 
-/// Lightweight one-shot audio player for bundled Tahucchi dialogue voice clips.
-/// Runs independently of `MusicPlayer` so poking Tahucchi never restarts background BGM.
+/// Lightweight audio player for bundled Tahucchi dialogue voice clips.
+/// Runs independently of `MusicPlayer` so poking Tahucchi never restarts background BGM,
+/// while supporting live volume updates mid-playback via stdin.
 pub struct DialogueVoicePlayer {
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<(Child, Option<ChildStdin>)>>>,
 }
 
 impl DialogueVoicePlayer {
@@ -630,16 +642,37 @@ impl DialogueVoicePlayer {
             return;
         }
 
-        if let Ok(proc_child) = spawn_one_shot_voice(&temp_path, volume) {
+        let gain = perceptual_gain(volume);
+        if let Ok(mut proc_child) = spawn_live_voice_process(&temp_path, gain) {
+            let stdin = proc_child.stdin.take();
             if let Ok(mut guard) = self.child.lock() {
-                *guard = Some(proc_child);
+                *guard = Some((proc_child, stdin));
+            }
+        }
+    }
+
+    /// Updates volume live on any currently playing Tahucchi voice clip.
+    pub fn set_volume(&self, volume: f32) {
+        let gain = perceptual_gain(volume);
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some((ref mut c, ref mut stdin_opt)) = *guard {
+                if matches!(c.try_wait(), Ok(None)) {
+                    if let Some(ref mut stdin) = stdin_opt {
+                        let _ = stdin.write_all(format!("vol {gain:.3}\n").as_bytes());
+                        let _ = stdin.flush();
+                    }
+                }
             }
         }
     }
 
     pub fn stop(&self) {
         if let Ok(mut guard) = self.child.lock() {
-            if let Some(mut c) = guard.take() {
+            if let Some((mut c, mut stdin_opt)) = guard.take() {
+                if let Some(mut stdin) = stdin_opt.take() {
+                    let _ = stdin.write_all(b"quit\n");
+                    let _ = stdin.flush();
+                }
                 let _ = c.kill();
                 let _ = c.wait();
             }
@@ -659,48 +692,33 @@ impl Drop for DialogueVoicePlayer {
     }
 }
 
-fn spawn_one_shot_voice(path: &Path, volume: f32) -> std::io::Result<Child> {
-    let vol = volume.clamp(0.0, 1.0);
+fn spawn_live_voice_process(path: &Path, gain: f32) -> std::io::Result<Child> {
+    let clamped = gain.clamp(0.0, 1.0);
     #[cfg(target_os = "macos")]
     {
-        Command::new("afplay")
-            .args(["-v", &format!("{vol:.3}")])
-            .arg(path)
+        Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", MACOS_JXA_PLAYER])
+            .env("TAHU_AUDIO_PATH", path)
+            .env("TAHU_AUDIO_VOL", format!("{clamped:.3}"))
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
     }
     #[cfg(target_os = "windows")]
     {
-        let script = r#"
-Add-Type -AssemblyName PresentationCore
-$mp = New-Object System.Windows.Media.MediaPlayer
-$mp.Open([Uri]$env:TAHU_VOICE_PATH)
-$vol = 0.75
-[double]::TryParse($env:TAHU_VOICE_VOL, [ref]$vol) | Out-Null
-$mp.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $vol))
-$mp.Play()
-Start-Sleep -Milliseconds 150
-$waited = 0
-while ($waited -lt 120) {
-    $dur = if ($mp.NaturalDuration.HasTimeSpan) { $mp.NaturalDuration.TimeSpan.TotalSeconds } else { 0.0 }
-    if ($dur -gt 0.1 -and $mp.Position.TotalSeconds -ge ($dur - 0.05)) { break }
-    Start-Sleep -Milliseconds 100
-    $waited += 1
-}
-$mp.Stop(); $mp.Close()
-"#;
         Command::new("powershell")
-            .args(["-NoProfile", "-Command", script])
-            .env("TAHU_VOICE_PATH", path)
-            .env("TAHU_VOICE_VOL", format!("{vol:.3}"))
+            .args(["-NoProfile", "-Command", WINDOWS_PS_PLAYER])
+            .env("TAHU_AUDIO_PATH", path)
+            .env("TAHU_AUDIO_VOL", format!("{clamped:.3}"))
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = vol;
+        let _ = clamped;
         Command::new("ffplay")
             .args(["-nodisp", "-autoexit", "-loglevel", "quiet"])
             .arg(path)
@@ -731,5 +749,14 @@ mod tests {
         assert_eq!(format_mm_ss(0.0), "0:00");
         assert_eq!(format_mm_ss(65.0), "1:05");
         assert_eq!(format_mm_ss(f64::NAN), "0:00");
+    }
+
+    #[test]
+    fn perceptual_gain_scales_quadratically_and_clamps() {
+        assert_eq!(perceptual_gain(-0.4), 0.0);
+        assert_eq!(perceptual_gain(0.0), 0.0);
+        assert!((perceptual_gain(0.5) - 0.25).abs() < 1e-6);
+        assert_eq!(perceptual_gain(1.0), 1.0);
+        assert_eq!(perceptual_gain(1.8), 1.0);
     }
 }

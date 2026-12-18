@@ -63,6 +63,7 @@ pub fn handle_message(
         AppMessage::SetMasterVolume(vol) => {
             state.config.master_volume = vol.clamp(0.0, 1.0);
             music.set_volume(state.config.effective_music_volume());
+            voice_player.set_volume(state.config.effective_voice_volume());
             let _ = state.config.save();
         }
         AppMessage::SetSoundVolume(vol) => {
@@ -71,6 +72,7 @@ pub fn handle_message(
         }
         AppMessage::SetVoiceVolume(vol) => {
             state.config.voice_volume = vol.clamp(0.0, 1.0);
+            voice_player.set_volume(state.config.effective_voice_volume());
             let _ = state.config.save();
         }
         AppMessage::MusicSetVolume(vol) => {
