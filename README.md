@@ -1,32 +1,34 @@
-# Tahucchi Dashboard
+<p align="center">
+  <img src="assets/logo.png" alt="Tahu Logo" width="120">
+</p>
 
-A pure **Rust** (`eframe` / `egui`) native desktop control dashboard for [**Tahucchi Bot**](https://github.com/TahuatauTempeh/tahucchi-bot), styled after **Pebble** with an animated sliding segmented nav, tactile pill buttons, and 6 selectable themes.
+# Tahu
 
-## Download Prebuilt Releases
-
-1. Open the [**Releases**](https://github.com/TahuatauTempeh/tahucchi-dashboard/releases) page.
-2. Download the archive for your OS (`Tahucchi-Dashboard-macOS-arm64.zip`, `Tahucchi-Dashboard-Windows-x64.zip`, or `Tahucchi-Dashboard-Linux-x64.tar.gz`).
-3. Extract and launch **Tahucchi Dashboard**, then point **Customize → Tahucchi Folder** to your local `Tahucchi` bot folder (it auto-detects `../Tahucchi` automatically when placed side by side).
+A clean desktop control panel built in pure Rust for managing and monitoring your bot across cloud and local sessions.
 
 ## Features
 
-- **Overview & Live Runner:** Mood, Today's Tokens, Saved Messages, and Tracked Users KPI cards + `Start Bot` / `Stop Bot` local runner with color-coded live logs.
-- **Customize & Masked `.env` Editor:** Override Tahucchi's live mood (`chill`, `sleepy`, `playful`, `annoyed`, `sad`, `warm`) across Supabase/SQLite and edit `.env` keys safely with secret masking.
-- **History:** Browse & search saved Discord and Minecraft conversations per channel.
-- **Profiles & Grudges:** Inspect/edit remembered user traits and clear silent-treatment grudges with 1 click.
-- **Usage & Credits:** Track daily quota progress, total tokens, requests, and `429` rate-limit hits per AI model.
+- **Overview:** Live activity feed, local runner console, active grudges, recent worlds, and a dancing companion widget.
+- **Customize:** Illustrated mood switcher, AI models, and voice/bridge integrations cleanly organized in a sidebar.
+- **Servers:** Browse Discord servers first, then inspect `#channel` chat history or user profiles with avatars and traits.
+- **Usage:** Customizable time-period token graph (`24h`, `7d`, `14d`, `30d`, or custom days) and per-model breakdown.
+- **Settings:** 12 color palettes (default **Tahu Cream** & **Minecraft**), custom mascot/music folder, GitHub release updater, and error reporting.
 
-## Building from Source (Optional)
+<!-- Add feature screenshots under docs/assets/ when ready, e.g.: -->
+<!-- ![Overview](docs/assets/overview.png) -->
 
-GitHub Actions builds releases automatically on `v*` tags via [`.github/workflows/release.yml`](.github/workflows/release.yml). To build locally instead:
+## Build from Source
 
 ```bash
 cargo build --release
 ```
 
+Prebuilt binaries for macOS, Windows, and Linux are also available on the [**Releases**](https://github.com/TahuatauTempeh/tahucchi-dashboard/releases) page.
+
 ## Documentation
 
-- [Architecture & Project Structure](docs/architecture.md) — Module layout, background DB worker, and UI design.
-- [AI Agent Guide](ai.md) — Codebase map and release workflow notes.
-- [Security Policy](SECURITY.md) — Private vulnerability reporting and credential rules.
-- [License](LICENSE.md) — MIT License.
+- [Architecture & Project Structure](docs/architecture.md)
+- [Contributing & Branch Rules](docs/CONTRIBUTING.md)
+- [AI Agent Guide](ai.md)
+- [Security Policy](SECURITY.md)
+- [License](LICENSE.md)

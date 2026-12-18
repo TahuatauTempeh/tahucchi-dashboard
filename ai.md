@@ -1,17 +1,27 @@
 # Project Guide: Tahucchi Dashboard (Pure Rust)
 
-Pure Rust (`eframe` / `egui`) native desktop control dashboard for **Tahucchi Bot**, built on a layered **MVU (Model–View–Update) + Repository Pattern** architecture and styled after Pebble's top header, animated sliding segmented pill navigation, sub-header status strip, tactile pill buttons, and 6 themes.
+Pure Rust (`eframe` / `egui`) native desktop control dashboard (**Tahu**) for **Tahucchi Bot**, built on a layered **MVU (Model–View–Update) + Repository Pattern** architecture with `Tahu Cream` logo palette as default, tactile Pebble controls, 12 color themes (including `Minecraft`), GitHub release update checking, and direct GitHub bug reporting.
 
 ## Structure
-- `src/main.rs` — thin `eframe::run_native` entrypoint (`1140×740`)
-- `src/domain/` — `models.rs` pure domain data types (`ChatRow`, `UserProfile`, `McWorld`, `ModelUsage`, `DbSnapshot`, `LogLine`)
+- `src/main.rs` — thin `eframe::run_native` entrypoint (`Tahu`, `1140×740`)
+- `src/domain/` — `models.rs` pure domain data types (`ChatRow`, `UserProfile`, `DiscordUserMeta`, `DiscordGuild`, `McWorld`, `ModelUsage`, `UsagePoint`, `DbSnapshot`, `LogLine`)
 - `src/services/` — infrastructure & repositories:
-  - `db_repository.rs` (`trait BotRepository`, `PostgresRepository`, `SqliteRepository`, `DbWorker`)
-  - `config_service.rs` (`AppConfig`, `EnvLine`, `.env` parser/writer with secret masking)
+  - `db_repository.rs` (`trait BotRepository`, `PostgresRepository`, `SqliteRepository`, `DbWorker` with cached Discord guilds, channels, user/avatar enrichment, and 90-day `usage_history`)
+  - `discord_api.rs` (`fetch_bot_guilds`, `resolve_channel_info`, `resolve_user_profile` + PNG icon/avatar decoding via `image` over TLS using `DISCORD_TOKEN`)
+  - `github_service.rs` (`APP_VERSION`, `check_latest_release` against GitHub Releases API, `build_bug_report_url` for GitHub Issues, `open_in_browser`)
+  - `music_service.rs` (`MusicPlayer` scanning custom user folders or bundled `assets/music/` and playing background tracks via OS audio player)
+  - `mascot_service.rs` (`load_default_mascot_frames`, `load_mascot_frames`, pure-Rust GIF87a/89a LZW decoder, corner chroma-key background removal, `outline_only_rgba` with adjustable intensity, nearest-neighbor pixelation with configurable pixel grid, native file chooser)
+  - `config_service.rs` (`AppConfig` defaulting to `Tahu Cream`, incl. `refresh_interval_secs`, `default_tab`, `fetch_discord_meta`, mascot & music folder settings, `EnvLine`, `.env` parser/writer/upserter with secret masking)
   - `process_service.rs` (`BotRunner` local `bot.py` runner & log ring buffer)
-- `src/app/` — MVU core (`state.rs`, `message.rs`, `update.rs`, `mod.rs`)
-- `src/ui/` — Pebble UI layer (`fonts.rs` Monocraft loader with CJK/emoji fallback, `theme.rs`, `components.rs`, `format.rs`, `mod.rs` centered nav + `Wispbyte: Online`/`Local Mac` status, `views/{overview,customize,history,profiles,usage}.rs`)
+- `src/app/` — MVU core (`state.rs` with 4 main tabs `Overview | Customize | Servers | Usage` + `Route::Settings`, `CustomizeSection`, `ServerSubView`, `UsageRange`, `UpdateState`, Help/Music/Mascot state, logo/avatar/guild icon texture caches, `message.rs`, `update.rs`, `mod.rs`)
+- `src/ui/` — Pebble UI layer (`fonts.rs` Monocraft loader with system CJK fallback `SystemCJK`, `theme.rs` 12 palettes incl. default `Tahu Cream` & `Minecraft` + `selectable_labels = false`, `effects.rs` click sparks + custom pixel mouse cursor (`paint_pixel_cursor`) + drifting background shapes + route slide + refresh/settings pulse, `components.rs` tactile hover/press pills, 4-tab `segmented_nav`, `help_icon_btn`, `gear_icon_btn`, `format.rs`, `mod.rs` Tahu logo header + collapsible bottom music drawer + per-page Help modal, `views/{overview,customize,servers,history,profiles,usage,settings}.rs` incl. bottom-right default dancing character / 3D cube toggle, pixel-art mood cards, customizable Usage chart, swatch theme picker, About/Updates, and Bug Reporter)
+- `assets/logo.png`, `assets/mascot/default_dance.gif`, & `assets/music/` — embedded Tahu brand logo, bundled transparent dancing character GIF, and music folder (plus custom user folder picker)
+- `.github/pull_request_template.md` — mandatory PR summary (`what changes:`) and verification checkboxes (`tests:`)
+- `.github/workflows/ci.yml` — runs `pr-template-check` on PRs and `cargo test --locked` on `ubuntu-latest`
 - `.github/workflows/release.yml` — runs `cargo test --locked` + builds `macOS-arm64`, `Windows-x64`, and `Linux-x64` GitHub Releases on user-pushed `v*` tags or `workflow_dispatch`
+- `docs/CONTRIBUTING.md` — branch naming prefixes (`feat/`, `fix/`, `docs/`, `refactor/`, `test/`, `chore/`, `hotfix/`), PR checklist, and local `/tmp` preview command
 
-## Release Builds (GitHub Actions)
-Local `target/` builds are avoided to keep Mac disk usage light; the user decides when to create/push `v*` tags (never auto-tag). For temporary offline checks, use `CARGO_TARGET_DIR="/tmp/tahucchi-dash-check" cargo test --offline` and delete `/tmp/tahucchi-dash-check` afterward.
+## Git & Release Workflow Rules
+- **Branch first:** Always create a prefixed branch (`feat/...`, `fix/...`, `docs/...`, `refactor/...`, `test/...`, `chore/...`, `hotfix/...`) before making edits; never commit directly to `main`.
+- **Push & tags:** Never run `git push` or create/push `v*` tags unless the user explicitly asks.
+- **No persistent local `target/` builds:** Local `target/` builds are avoided to keep Mac disk usage light. For temporary offline checks, run `CARGO_TARGET_DIR="/tmp/tahucchi-dash-check" cargo test --offline` and delete `/tmp/tahucchi-dash-check` afterward.

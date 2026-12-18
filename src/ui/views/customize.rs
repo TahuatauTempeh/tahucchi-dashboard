@@ -1,11 +1,20 @@
 use crate::app::message::AppMessage;
-use crate::app::state::AppState;
-use crate::services::config_service::EnvLine;
-use crate::ui::components::{primary_pill_btn, secondary_pill_btn};
+use crate::app::state::{AppState, CustomizeSection};
+use crate::services::config_service::find_env_value;
+use crate::ui::components::{badge_pill, primary_pill_btn, secondary_pill_btn};
 use crate::ui::theme::ThemePalette;
-use eframe::egui::{self, Align, FontId, Layout, RichText, ScrollArea, TextEdit, Ui};
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, Pos2, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
+};
 
 const MOODS: &[&str] = &["chill", "sleepy", "playful", "annoyed", "sad", "warm"];
+const GROQ_PRESETS: &[&str] = &[
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "llama-3.3-70b-versatile",
+];
+const MC_GROQ_PRESETS: &[&str] = &["openai/gpt-oss-20b", "llama-3.1-8b-instant"];
 
 pub fn render(
     ui: &mut Ui,
@@ -13,125 +22,547 @@ pub fn render(
     theme: &ThemePalette,
     messages: &mut Vec<AppMessage>,
 ) {
-    ScrollArea::vertical().show(ui, |ui| {
-        theme.card_frame().show(ui, |ui| {
-            ui.label(
-                RichText::new("Live Mood Override")
-                    .font(FontId::proportional(14.0))
-                    .strong(),
-            );
-            ui.label(
-                RichText::new(
-                    "Updates `bot_state` in Supabase/SQLite immediately (syncs to both Wispbyte & local bot).",
-                )
-                .font(FontId::proportional(12.0))
-                .color(theme.text_secondary),
-            );
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                for mood in MOODS {
-                    let active = state.snapshot.mood.eq_ignore_ascii_case(mood);
-                    let resp = if active {
-                        primary_pill_btn(ui, theme, mood, state.snapshot.connected)
-                    } else {
-                        secondary_pill_btn(ui, theme, mood, state.snapshot.connected)
-                    };
-                    if resp.clicked() {
-                        messages.push(AppMessage::SetMood((*mood).to_string()));
-                    }
-                }
-            });
-        });
+    let avail_w = ui.available_width().max(520.0);
+    let avail_h = ui.available_height().max(260.0);
+    let gap = 12.0_f32;
+    let sidebar_w = 210.0_f32;
+    let detail_w = (avail_w - sidebar_w - gap).max(260.0);
 
-        ui.add_space(12.0);
-
-        theme.card_frame().show(ui, |ui| {
-            ui.label(
-                RichText::new("Bot Folder & Daily Token Target")
-                    .font(FontId::proportional(14.0))
-                    .strong(),
-            );
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label("Tahucchi Folder:");
-                ui.add(TextEdit::singleline(&mut state.dir_input).desired_width(420.0));
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Daily Token Target:");
-                ui.add(TextEdit::singleline(&mut state.budget_input).desired_width(140.0));
-                if primary_pill_btn(ui, theme, "Apply & Reconnect", true).clicked() {
-                    messages.push(AppMessage::ApplyAppSettings);
-                }
-            });
-        });
-
-        ui.add_space(12.0);
-
-        theme.card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(".env Configuration")
-                        .font(FontId::proportional(14.0))
-                        .strong(),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if primary_pill_btn(ui, theme, "Save .env", true).clicked() {
-                        messages.push(AppMessage::SaveEnv);
-                    }
-                    if secondary_pill_btn(ui, theme, "Reload", true).clicked() {
-                        messages.push(AppMessage::ReloadEnv);
-                    }
-                    let toggle_label = if state.show_secrets {
-                        "Hide Secrets"
-                    } else {
-                        "Show Secrets"
-                    };
-                    if secondary_pill_btn(ui, theme, toggle_label, true).clicked() {
-                        messages.push(AppMessage::ToggleSecrets);
-                    }
-                });
-            });
-            ui.label(
-                RichText::new(format!("File: {}", state.config.env_path().display()))
-                    .font(FontId::proportional(12.0))
-                    .color(theme.text_secondary),
-            );
-            ui.add_space(8.0);
-
-            if state.env_lines.is_empty() {
-                ui.label(
-                    RichText::new("No .env entries found in the selected Tahucchi folder.")
-                        .color(theme.text_secondary),
-                );
-            } else {
-                for (idx, line) in state.env_lines.iter_mut().enumerate() {
-                    if let EnvLine::Entry(entry) = line {
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(
-                                egui::Vec2::new(200.0, 24.0),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(&entry.key)
-                                            .monospace()
-                                            .strong()
-                                            .color(theme.text_primary),
-                                    );
-                                },
+    ui.horizontal_top(|ui| {
+        // Left Sidebar: Customize Sections
+        ui.allocate_ui_with_layout(
+            Vec2::new(sidebar_w, avail_h),
+            Layout::top_down(Align::Min),
+            |ui| {
+                Frame::new()
+                    .fill(theme.bg_sidebar)
+                    .stroke(Stroke::new(1.0_f32, theme.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width().max(150.0));
+                        ui.set_height((avail_h - 24.0).max(200.0));
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Customize")
+                                    .font(FontId::proportional(13.5))
+                                    .strong(),
                             );
-                            let masked = entry.is_secret && !state.show_secrets;
-                            ui.add(
-                                TextEdit::singleline(&mut entry.value)
-                                    .id_salt(("env_val", idx))
-                                    .password(masked)
-                                    .desired_width((ui.available_width() - 10.0).max(120.0)),
-                            );
+                            ui.add_space(8.0);
+
+                            let sections = [
+                                (CustomizeSection::Mood, "Live Mood"),
+                                (CustomizeSection::Models, "AI & Models"),
+                                (CustomizeSection::VoiceAndMc, "Voice & Integrations"),
+                            ];
+
+                            for (sec, label) in sections {
+                                let selected = state.customize_section == sec;
+                                let fill = if selected {
+                                    theme.select_bg
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                let fg = if selected {
+                                    theme.accent
+                                } else {
+                                    theme.text_primary
+                                };
+                                let stroke = if selected {
+                                    Stroke::new(1.0_f32, theme.accent)
+                                } else {
+                                    Stroke::new(1.0_f32, theme.border.gamma_multiply(0.5))
+                                };
+                                let btn = egui::Button::new(
+                                    RichText::new(label).color(fg).font(FontId::proportional(12.5)),
+                                )
+                                .fill(fill)
+                                .stroke(stroke)
+                                .corner_radius(CornerRadius::same(8))
+                                .min_size(Vec2::new(ui.available_width().max(120.0), 32.0));
+                                if ui.add(btn).clicked() {
+                                    messages.push(AppMessage::SelectCustomizeSection(sec));
+                                }
+                                ui.add_space(4.0);
+                            }
                         });
-                        ui.add_space(3.0);
-                    }
-                }
-            }
-        });
+                    });
+            },
+        );
+
+        ui.add_space(gap);
+
+        // Right Content Panel
+        ui.allocate_ui_with_layout(
+            Vec2::new(detail_w, avail_h),
+            Layout::top_down(Align::Min),
+            |ui| {
+                theme.card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width().max(220.0));
+                    ui.set_height((avail_h - 28.0).max(200.0));
+
+                    ScrollArea::vertical()
+                        .id_salt("customize_detail_scroll")
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width().max(200.0));
+                            match state.customize_section {
+                                CustomizeSection::Mood => {
+                                    render_mood_section(ui, state, theme, messages);
+                                }
+                                CustomizeSection::Models => {
+                                    render_models_section(ui, state, theme, messages);
+                                }
+                                CustomizeSection::VoiceAndMc => {
+                                    render_integrations_section(ui, state, theme, messages);
+                                }
+                            }
+                        });
+                });
+            },
+        );
     });
+}
+
+fn render_mood_section(
+    ui: &mut Ui,
+    state: &AppState,
+    theme: &ThemePalette,
+    messages: &mut Vec<AppMessage>,
+) {
+    ui.label(
+        RichText::new("Live Mood Override")
+            .font(FontId::proportional(15.0))
+            .strong(),
+    );
+    ui.add_space(4.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "Updates `bot_state` in Supabase/SQLite immediately and syncs live to both Wispbyte & your local Mac.",
+            )
+            .font(FontId::proportional(12.0))
+            .color(theme.text_secondary),
+        )
+        .wrap(),
+    );
+    ui.add_space(12.0);
+    ui.horizontal_wrapped(|ui| {
+        for mood in MOODS {
+            let active = state.snapshot.mood.eq_ignore_ascii_case(mood);
+            if draw_mood_card(ui, theme, mood, active, state.snapshot.connected) {
+                messages.push(AppMessage::SetMood((*mood).to_string()));
+            }
+        }
+    });
+}
+
+// --- ILLUSTRATED MOOD CARDS ---
+// Draws a custom vector face & mood badge for each of Tahucchi's 6 moods
+fn draw_mood_card(
+    ui: &mut Ui,
+    theme: &ThemePalette,
+    mood: &str,
+    active: bool,
+    enabled: bool,
+) -> bool {
+    let desired = Vec2::new(134.0, 108.0);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(desired, sense);
+
+    if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            resp.id.with(("mood_card", mood)),
+            enabled && resp.hovered(),
+            0.12,
+        );
+        let fill = if active {
+            theme.select_bg
+        } else if hover_t > 0.01 {
+            theme.btn_sec_hover
+        } else {
+            theme.bg_subtle
+        };
+        let border = if active {
+            Stroke::new(1.8_f32, theme.accent)
+        } else {
+            Stroke::new(1.0_f32, theme.border)
+        };
+        let draw_rect = if enabled && resp.is_pointer_button_down_on() {
+            rect.translate(Vec2::new(0.0, 1.0))
+        } else {
+            rect
+        };
+        ui.painter()
+            .rect_filled(draw_rect, CornerRadius::same(12), fill);
+        ui.painter()
+            .rect_stroke(draw_rect, CornerRadius::same(12), border, StrokeKind::Inside);
+
+        let face_c = Pos2::new(draw_rect.center().x, draw_rect.top() + 42.0);
+        let accent = match mood {
+            "chill" => theme.success,
+            "sleepy" => theme.accent,
+            "playful" => theme.warning,
+            "annoyed" => theme.danger,
+            "sad" => Color32::from_rgb(0x4C, 0x8B, 0xF5),
+            _ => Color32::from_rgb(0xE0, 0x5D, 0x6F), // warm
+        };
+        let ink = if enabled {
+            theme.text_primary
+        } else {
+            theme.text_secondary
+        };
+
+        // Render a crisp 12x12 retro pixel-art face sprite for the mood
+        draw_pixel_mood_icon(ui.painter(), face_c, mood, accent, ink);
+
+        // Mood name below the illustration
+        let caption = format!("{mood}{}", if active { " *" } else { "" });
+        ui.painter().text(
+            Pos2::new(draw_rect.center().x, draw_rect.bottom() - 20.0),
+            egui::Align2::CENTER_CENTER,
+            caption,
+            FontId::proportional(13.0),
+            if active { theme.accent } else { ink },
+        );
+    }
+
+    enabled && resp.clicked()
+}
+
+// Draws a 12x12 pixel grid scaled cleanly to 4x4 screen squares per pixel (no blur)
+fn draw_pixel_mood_icon(
+    painter: &egui::Painter,
+    center: Pos2,
+    mood: &str,
+    accent: Color32,
+    ink: Color32,
+) {
+    let grid: [&str; 12] = match mood {
+        "chill" => [
+            "...OOOOOO...",
+            "..OFFFFFFO..",
+            ".OFFFFFFFFO.",
+            ".OFFEEFFEEO.",
+            ".OFFFFFFFFO.",
+            ".OFFFFFFFFO.",
+            ".OFFEFFFFEO.",
+            ".OFFFEEEEFO.",
+            "..OFFFFFFO..",
+            "...OOOOOO...",
+            "..........HH",
+            "........HH..",
+        ],
+        "sleepy" => [
+            "...OOOOOO.HH",
+            "..OFFFFFFO.H",
+            ".OFFFFFFFFOH",
+            ".OFFFFFFFFO.",
+            ".OFFEEFFEEO.",
+            ".OFFFFFFFFO.",
+            ".OFFFFEEFFO.",
+            ".OFFFFFFFFO.",
+            "..OFFFFFFO..",
+            "...OOOOOO...",
+            "............",
+            "............",
+        ],
+        "playful" => [
+            "...OOOOOO..H",
+            "..OFFFFFFOHH",
+            ".OFFFFFFFFOH",
+            ".OFFFFFFFFO.",
+            ".OFFEEFFEOO.",
+            ".OFFFFFFFFO.",
+            ".OFFEFFFFEO.",
+            ".OFFFEEEEFO.",
+            "..OFFFFFFO..",
+            "...OOOOOO...",
+            "............",
+            "............",
+        ],
+        "annoyed" => [
+            "...OOOOOO.HH",
+            "..OFFFFFFOH.",
+            ".OFEFFFFEFO.",
+            ".OFFEFFEFHO.",
+            ".OFFFFFFFFO.",
+            ".OFFFFFFFFO.",
+            ".OFFFEEEEFO.",
+            ".OFFFFFFFFO.",
+            "..OFFFFFFO..",
+            "...OOOOOO...",
+            "............",
+            "............",
+        ],
+        "sad" => [
+            "...OOOOOO...",
+            "..OFFFFFFO..",
+            ".OFFFFFFFFO.",
+            ".OFFFFFFFFO.",
+            ".OFFEFFFEFO.",
+            ".OFFFFFFHFO.",
+            ".OFFFEEEEFO.",
+            ".OFFEFFFFEO.",
+            "..OFFFFFFO..",
+            "...OOOOOO...",
+            "............",
+            "............",
+        ],
+        _ => [
+            // warm
+            "...OOOOOO...",
+            "..OFFFFFFO..",
+            ".OFFFFFFFFO.",
+            ".OFFEFFFEFO.",
+            ".OFEFEFEFFO.",
+            ".OHFFFFFFHO.",
+            ".OFFEFFFFEO.",
+            ".OFFFEEEEFO.",
+            "..OFFFFFFO..",
+            "...OOOOOO...",
+            "............",
+            "............",
+        ],
+    };
+
+    let px = 4.0_f32;
+    let origin = Pos2::new(center.x - 6.0 * px, center.y - 6.0 * px);
+    let fill_color = accent.gamma_multiply(0.24);
+
+    for (row_idx, row) in grid.iter().enumerate() {
+        for (col_idx, ch) in row.chars().enumerate() {
+            let color = match ch {
+                'O' => accent,
+                'F' => fill_color,
+                'E' => ink,
+                'H' => accent,
+                _ => continue,
+            };
+            let sq = egui::Rect::from_min_size(
+                Pos2::new(origin.x + (col_idx as f32) * px, origin.y + (row_idx as f32) * px),
+                Vec2::splat(px),
+            );
+            painter.rect_filled(sq, 0.0, color);
+        }
+    }
+}
+
+fn render_models_section(
+    ui: &mut Ui,
+    state: &AppState,
+    theme: &ThemePalette,
+    messages: &mut Vec<AppMessage>,
+) {
+    let brain_mode =
+        find_env_value(&state.env_lines, "BRAIN_MODE").unwrap_or_else(|| "cloud".to_string());
+    let groq_model = find_env_value(&state.env_lines, "GROQ_MODEL")
+        .unwrap_or_else(|| "openai/gpt-oss-120b".to_string());
+    let mc_groq_model = find_env_value(&state.env_lines, "MC_GROQ_MODEL")
+        .unwrap_or_else(|| "openai/gpt-oss-20b".to_string());
+    let mut openrouter_model = find_env_value(&state.env_lines, "OPENROUTER_MODEL")
+        .unwrap_or_else(|| "openrouter/free".to_string());
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("AI Brain & Model Routing")
+                .font(FontId::proportional(15.0))
+                .strong(),
+        );
+        badge_pill(
+            ui,
+            "Saved to .env",
+            theme.bg_subtle,
+            theme.text_secondary,
+            theme.border,
+        );
+    });
+    ui.add_space(10.0);
+
+    ui.label(
+        RichText::new("Brain Mode")
+            .font(FontId::proportional(12.0))
+            .color(theme.text_secondary),
+    );
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for mode in ["cloud", "local"] {
+            let active = brain_mode.eq_ignore_ascii_case(mode);
+            let resp = if active {
+                primary_pill_btn(ui, theme, mode, true)
+            } else {
+                secondary_pill_btn(ui, theme, mode, true)
+            };
+            if resp.clicked() {
+                messages.push(AppMessage::SetEnvEntry {
+                    key: "BRAIN_MODE".to_string(),
+                    value: mode.to_string(),
+                });
+            }
+        }
+    });
+
+    ui.add_space(12.0);
+    ui.label(
+        RichText::new("Primary Groq Model (Discord Chat & Voice)")
+            .font(FontId::proportional(12.0))
+            .color(theme.text_secondary),
+    );
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for preset in GROQ_PRESETS {
+            let active = groq_model == *preset;
+            let resp = if active {
+                primary_pill_btn(ui, theme, preset, true)
+            } else {
+                secondary_pill_btn(ui, theme, preset, true)
+            };
+            if resp.clicked() {
+                messages.push(AppMessage::SetEnvEntry {
+                    key: "GROQ_MODEL".to_string(),
+                    value: (*preset).to_string(),
+                });
+            }
+        }
+    });
+
+    ui.add_space(12.0);
+    ui.label(
+        RichText::new("Minecraft Groq Model")
+            .font(FontId::proportional(12.0))
+            .color(theme.text_secondary),
+    );
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for preset in MC_GROQ_PRESETS {
+            let active = mc_groq_model == *preset;
+            let resp = if active {
+                primary_pill_btn(ui, theme, preset, true)
+            } else {
+                secondary_pill_btn(ui, theme, preset, true)
+            };
+            if resp.clicked() {
+                messages.push(AppMessage::SetEnvEntry {
+                    key: "MC_GROQ_MODEL".to_string(),
+                    value: (*preset).to_string(),
+                });
+            }
+        }
+    });
+
+    ui.add_space(12.0);
+    ui.horizontal(|ui| {
+        ui.label("OpenRouter Fallback Model:");
+        if ui
+            .add(
+                TextEdit::singleline(&mut openrouter_model)
+                    .desired_width((ui.available_width() - 20.0).max(160.0)),
+            )
+            .changed()
+        {
+            messages.push(AppMessage::SetEnvEntry {
+                key: "OPENROUTER_MODEL".to_string(),
+                value: openrouter_model,
+            });
+        }
+    });
+
+    ui.add_space(14.0);
+    if primary_pill_btn(ui, theme, "Save Bot Customization", true).clicked() {
+        messages.push(AppMessage::SaveEnv);
+    }
+}
+
+fn render_integrations_section(
+    ui: &mut Ui,
+    state: &AppState,
+    theme: &ThemePalette,
+    messages: &mut Vec<AppMessage>,
+) {
+    let mut voice_msg = env_bool(&state.env_lines, "VOICE_MSG_ENABLED", true);
+    let mut voice_listen = env_bool(&state.env_lines, "VOICE_LISTEN_ENABLED", true);
+    let mut mc_bridge = env_bool(&state.env_lines, "MC_BRIDGE_ENABLED", true);
+    let mut ollama_enabled = env_bool(&state.env_lines, "OLLAMA_ENABLED", true);
+    let mut mc_owner = find_env_value(&state.env_lines, "MC_OWNER_NAME")
+        .unwrap_or_else(|| "TahuAtauTempeh".to_string());
+
+    ui.label(
+        RichText::new("Voice & Integrations")
+            .font(FontId::proportional(15.0))
+            .strong(),
+    );
+    ui.add_space(8.0);
+
+    if ui
+        .checkbox(&mut voice_msg, "Enable Discord Voice Messages")
+        .changed()
+    {
+        messages.push(AppMessage::SetEnvEntry {
+            key: "VOICE_MSG_ENABLED".to_string(),
+            value: bool_str(voice_msg),
+        });
+    }
+    if ui
+        .checkbox(&mut voice_listen, "Enable Voice Chat Listening (Mac VC)")
+        .changed()
+    {
+        messages.push(AppMessage::SetEnvEntry {
+            key: "VOICE_LISTEN_ENABLED".to_string(),
+            value: bool_str(voice_listen),
+        });
+    }
+    if ui
+        .checkbox(&mut mc_bridge, "Enable Minecraft Bridge Polling")
+        .changed()
+    {
+        messages.push(AppMessage::SetEnvEntry {
+            key: "MC_BRIDGE_ENABLED".to_string(),
+            value: bool_str(mc_bridge),
+        });
+    }
+    if ui
+        .checkbox(&mut ollama_enabled, "Enable Local Ollama Fallback")
+        .changed()
+    {
+        messages.push(AppMessage::SetEnvEntry {
+            key: "OLLAMA_ENABLED".to_string(),
+            value: bool_str(ollama_enabled),
+        });
+    }
+
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.label("Minecraft Owner IGN:");
+        if ui
+            .add(TextEdit::singleline(&mut mc_owner).desired_width(200.0))
+            .changed()
+        {
+            messages.push(AppMessage::SetEnvEntry {
+                key: "MC_OWNER_NAME".to_string(),
+                value: mc_owner,
+            });
+        }
+    });
+
+    ui.add_space(14.0);
+    ui.horizontal_wrapped(|ui| {
+        if primary_pill_btn(ui, theme, "Save Bot Customization", true).clicked() {
+            messages.push(AppMessage::SaveEnv);
+        }
+        ui.label(
+            RichText::new("Restart the bot for .env changes to take effect. Secrets & keys live in Settings.")
+                .font(FontId::proportional(11.5))
+                .color(theme.text_secondary),
+        );
+    });
+}
+
+fn env_bool(lines: &[crate::services::config_service::EnvLine], key: &str, default: bool) -> bool {
+    match find_env_value(lines, key) {
+        Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "false" | "0" | "no" | "off"),
+        None => default,
+    }
+}
+
+fn bool_str(v: bool) -> String {
+    if v { "true" } else { "false" }.to_string()
 }

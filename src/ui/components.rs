@@ -4,6 +4,14 @@ use eframe::egui::{
     Stroke, StrokeKind, Ui, Vec2,
 };
 
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 {
+        ((x as f32) + ((y as f32) - (x as f32)) * t).round().clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_unmultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), mix(a.a(), b.a()))
+}
+
 pub fn pill_button(
     ui: &mut Ui,
     label: &str,
@@ -21,23 +29,67 @@ pub fn pill_button(
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(desired, sense);
     if ui.is_rect_visible(rect) {
-        let fill = if !enabled {
-            bg.gamma_multiply(0.5)
-        } else if response.hovered() {
-            hover_bg
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("hover"),
+            enabled && response.hovered(),
+            0.12,
+        );
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let draw_rect = if pressed {
+            rect.translate(Vec2::new(0.0, 1.0))
         } else {
-            bg
+            rect
         };
+
+        let mut fill = if !enabled {
+            bg.gamma_multiply(0.5)
+        } else {
+            lerp_color(bg, hover_bg, hover_t)
+        };
+        if pressed {
+            fill = lerp_color(fill, Color32::BLACK, 0.14);
+        }
+
         let radius = CornerRadius::same(14);
-        ui.painter().rect_filled(rect, radius, fill);
+        if enabled && !pressed {
+            let shadow_alpha = (18.0 + hover_t * 22.0) as u8;
+            ui.painter().rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 1.5)),
+                radius,
+                Color32::from_black_alpha(shadow_alpha),
+            );
+        }
+
+        ui.painter().rect_filled(draw_rect, radius, fill);
+
+        // Subtle inner top sheen
+        if enabled && !pressed {
+            let sheen_alpha = (18.0 + hover_t * 20.0) as u8;
+            ui.painter().line_segment(
+                [
+                    Pos2::new(draw_rect.left() + 10.0, draw_rect.top() + 1.5),
+                    Pos2::new(draw_rect.right() - 10.0, draw_rect.top() + 1.5),
+                ],
+                Stroke::new(1.0_f32, Color32::from_white_alpha(sheen_alpha)),
+            );
+        }
+
         if border != Stroke::NONE {
             ui.painter()
-                .rect_stroke(rect, radius, border, StrokeKind::Inside);
+                .rect_stroke(draw_rect, radius, border, StrokeKind::Inside);
+        } else if hover_t > 0.05 {
+            ui.painter().rect_stroke(
+                draw_rect,
+                radius,
+                Stroke::new(1.0_f32, Color32::from_white_alpha((hover_t * 50.0) as u8)),
+                StrokeKind::Inside,
+            );
         }
+
         ui.painter().galley(
             Pos2::new(
-                rect.center().x - galley.size().x * 0.5,
-                rect.center().y - galley.size().y * 0.5,
+                draw_rect.center().x - galley.size().x * 0.5,
+                draw_rect.center().y - galley.size().y * 0.5,
             ),
             galley,
             text_color,
@@ -144,10 +196,10 @@ pub fn segmented_nav(
     ui: &mut Ui,
     theme: &ThemePalette,
     tabs: &[&str],
-    active_idx: usize,
+    active_idx: Option<usize>,
 ) -> Option<usize> {
     let count = tabs.len().max(1);
-    let track_width = 450.0_f32;
+    let track_width = 390.0_f32;
     let track_height = 34.0_f32;
     let pad = 4.0_f32;
 
@@ -165,23 +217,28 @@ pub fn segmented_nav(
 
     let inner_w = track_rect.width() - pad * 2.0;
     let slot_w = inner_w / count as f32;
-    let anim_x = ui
-        .ctx()
-        .animate_value_with_time(egui::Id::new("pebble_seg_nav_idx"), active_idx as f32, 0.18);
 
-    let ind_x = track_rect.left() + pad + anim_x * slot_w;
-    let ind_rect = Rect::from_min_size(
-        Pos2::new(ind_x, track_rect.top() + pad),
-        Vec2::new(slot_w, track_height - pad * 2.0),
-    );
-    ui.painter()
-        .rect_filled(ind_rect, CornerRadius::same(13), theme.nav_active_bg);
-    ui.painter().rect_stroke(
-        ind_rect,
-        CornerRadius::same(13),
-        Stroke::new(1.0_f32, theme.nav_active_border),
-        StrokeKind::Inside,
-    );
+    if let Some(active) = active_idx {
+        let anim_x = ui.ctx().animate_value_with_time(
+            egui::Id::new("pebble_seg_nav_idx"),
+            active as f32,
+            0.18,
+        );
+
+        let ind_x = track_rect.left() + pad + anim_x * slot_w;
+        let ind_rect = Rect::from_min_size(
+            Pos2::new(ind_x, track_rect.top() + pad),
+            Vec2::new(slot_w, track_height - pad * 2.0),
+        );
+        ui.painter()
+            .rect_filled(ind_rect, CornerRadius::same(13), theme.nav_active_bg);
+        ui.painter().rect_stroke(
+            ind_rect,
+            CornerRadius::same(13),
+            Stroke::new(1.0_f32, theme.nav_active_border),
+            StrokeKind::Inside,
+        );
+    }
 
     let mut clicked = None;
     for (idx, label) in tabs.iter().enumerate() {
@@ -200,7 +257,7 @@ pub fn segmented_nav(
         if resp.clicked() {
             clicked = Some(idx);
         }
-        let fg = if idx == active_idx {
+        let fg = if active_idx == Some(idx) {
             theme.nav_active_fg
         } else if resp.hovered() {
             theme.nav_active_fg.gamma_multiply(0.9)
@@ -221,4 +278,130 @@ pub fn segmented_nav(
     }
 
     clicked
+}
+
+pub fn gear_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Response {
+    let desired = Vec2::new(28.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("gear_hover"),
+            response.hovered(),
+            0.12,
+        );
+        let pressed = response.is_pointer_button_down_on();
+        let draw_rect = if pressed {
+            rect.translate(Vec2::new(0.0, 1.0))
+        } else {
+            rect
+        };
+
+        let (fill, fg, border) = if active {
+            (
+                lerp_color(theme.accent, theme.accent_hover, hover_t),
+                Color32::WHITE,
+                Stroke::NONE,
+            )
+        } else {
+            (
+                lerp_color(theme.btn_sec_bg, theme.btn_sec_hover, hover_t),
+                theme.btn_sec_fg,
+                Stroke::new(
+                    1.0_f32,
+                    lerp_color(theme.btn_sec_outline, theme.accent, hover_t * 0.65),
+                ),
+            )
+        };
+
+        let radius = CornerRadius::same(14);
+        if !pressed {
+            ui.painter().rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 1.2)),
+                radius,
+                Color32::from_black_alpha((16.0 + hover_t * 20.0) as u8),
+            );
+        }
+        ui.painter().rect_filled(draw_rect, radius, fill);
+        if border != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(draw_rect, radius, border, StrokeKind::Inside);
+        }
+
+        let center = draw_rect.center();
+        for i in 0..8 {
+            let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
+            let (s, c) = angle.sin_cos();
+            let p0 = Pos2::new(center.x + c * 5.0, center.y + s * 5.0);
+            let p1 = Pos2::new(center.x + c * 7.6, center.y + s * 7.6);
+            ui.painter().line_segment([p0, p1], Stroke::new(2.2_f32, fg));
+        }
+        ui.painter()
+            .circle_stroke(center, 5.2, Stroke::new(2.0_f32, fg));
+        ui.painter().circle_filled(center, 2.2, fill);
+    }
+    response.on_hover_text("Settings")
+}
+
+// --- HELP ICON BUTTON ---
+// Draws the round "?" button so each tab gets its own quick help popup
+pub fn help_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Response {
+    let desired = Vec2::new(28.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("help_hover"),
+            response.hovered(),
+            0.12,
+        );
+        let pressed = response.is_pointer_button_down_on();
+        let draw_rect = if pressed {
+            rect.translate(Vec2::new(0.0, 1.0))
+        } else {
+            rect
+        };
+
+        let (fill, fg, border) = if active {
+            (
+                lerp_color(theme.accent, theme.accent_hover, hover_t),
+                Color32::WHITE,
+                Stroke::NONE,
+            )
+        } else {
+            (
+                lerp_color(theme.btn_sec_bg, theme.btn_sec_hover, hover_t),
+                theme.btn_sec_fg,
+                Stroke::new(
+                    1.0_f32,
+                    lerp_color(theme.btn_sec_outline, theme.accent, hover_t * 0.65),
+                ),
+            )
+        };
+
+        let radius = CornerRadius::same(14);
+        if !pressed {
+            ui.painter().rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 1.2)),
+                radius,
+                Color32::from_black_alpha((16.0 + hover_t * 20.0) as u8),
+            );
+        }
+        ui.painter().rect_filled(draw_rect, radius, fill);
+        if border != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(draw_rect, radius, border, StrokeKind::Inside);
+        }
+
+        let galley = ui
+            .painter()
+            .layout_no_wrap("?".to_owned(), FontId::proportional(14.0), fg);
+        ui.painter().galley(
+            Pos2::new(
+                draw_rect.center().x - galley.size().x * 0.5,
+                draw_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            fg,
+        );
+    }
+    response.on_hover_text("Page Help")
 }

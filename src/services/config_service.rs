@@ -2,21 +2,104 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn default_refresh_interval_secs() -> u64 {
+    15
+}
+
+fn default_tab_name() -> String {
+    "Overview".to_string()
+}
+
+fn default_fetch_discord_meta() -> bool {
+    true
+}
+
+fn default_mascot_size() -> f32 {
+    96.0
+}
+
+fn default_mascot_pixelated() -> bool {
+    true
+}
+
+fn default_music_volume() -> f32 {
+    0.5
+}
+
+fn default_mascot_outline_only() -> bool {
+    true
+}
+
+fn default_mascot_outline_intensity() -> f32 {
+    0.65
+}
+
+fn default_mascot_pixel_res() -> u32 {
+    42
+}
+
+fn default_custom_pixel_cursor() -> bool {
+    true
+}
+
+// --- APP CONFIGURATION ---
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     pub theme: String,
     pub tahucchi_dir: String,
     pub daily_token_budget: i64,
+    #[serde(default = "default_refresh_interval_secs")]
+    pub refresh_interval_secs: u64,
+    #[serde(default = "default_tab_name")]
+    pub default_tab: String,
+    #[serde(default = "default_fetch_discord_meta")]
+    pub fetch_discord_meta: bool,
+    #[serde(default)]
+    pub mascot_path: String,
+    #[serde(default)]
+    pub mascot_use_cube: bool,
+    #[serde(default = "default_mascot_size")]
+    pub mascot_size: f32,
+    #[serde(default)]
+    pub mascot_remove_bg: bool,
+    #[serde(default = "default_mascot_pixelated")]
+    pub mascot_pixelated: bool,
+    #[serde(default = "default_mascot_outline_only")]
+    pub mascot_outline_only: bool,
+    #[serde(default = "default_mascot_outline_intensity")]
+    pub mascot_outline_intensity: f32,
+    #[serde(default = "default_mascot_pixel_res")]
+    pub mascot_pixel_res: u32,
+    #[serde(default = "default_custom_pixel_cursor")]
+    pub custom_pixel_cursor: bool,
+    #[serde(default)]
+    pub music_dir_override: String,
+    #[serde(default = "default_music_volume")]
+    pub music_volume: f32,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: "Midnight Dark".to_string(),
+            theme: "Tahu Cream".to_string(),
             tahucchi_dir: detect_tahucchi_dir()
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|| "../Tahucchi".to_string()),
             daily_token_budget: 500_000,
+            refresh_interval_secs: default_refresh_interval_secs(),
+            default_tab: default_tab_name(),
+            fetch_discord_meta: default_fetch_discord_meta(),
+            mascot_path: String::new(),
+            mascot_use_cube: false,
+            mascot_size: default_mascot_size(),
+            mascot_remove_bg: false,
+            mascot_pixelated: default_mascot_pixelated(),
+            mascot_outline_only: default_mascot_outline_only(),
+            mascot_outline_intensity: default_mascot_outline_intensity(),
+            mascot_pixel_res: default_mascot_pixel_res(),
+            custom_pixel_cursor: default_custom_pixel_cursor(),
+            music_dir_override: String::new(),
+            music_volume: default_music_volume(),
         }
     }
 }
@@ -191,6 +274,26 @@ pub fn find_env_value(lines: &[EnvLine], key: &str) -> Option<String> {
     None
 }
 
+pub fn upsert_env_value(lines: &mut Vec<EnvLine>, key: &str, value: &str) {
+    let trimmed_key = key.trim();
+    if trimmed_key.is_empty() {
+        return;
+    }
+    for line in lines.iter_mut() {
+        if let EnvLine::Entry(entry) = line {
+            if entry.key == trimmed_key {
+                entry.value = value.to_string();
+                return;
+            }
+        }
+    }
+    lines.push(EnvLine::Entry(EnvEntry {
+        key: trimmed_key.to_string(),
+        value: value.to_string(),
+        is_secret: is_secret_key(trimmed_key),
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +311,15 @@ mod tests {
         let saved = format_env_lines(&lines);
         let reparsed = parse_env_str(&saved);
         assert_eq!(lines, reparsed);
+
+        let mut mutable = reparsed;
+        upsert_env_value(&mut mutable, "BRAIN_MODE", "local");
+        assert_eq!(find_env_value(&mutable, "BRAIN_MODE").as_deref(), Some("local"));
+        upsert_env_value(&mut mutable, "CUSTOM_NEW_TOKEN", "abc");
+        assert_eq!(find_env_value(&mutable, "CUSTOM_NEW_TOKEN").as_deref(), Some("abc"));
+        assert!(matches!(
+            mutable.last(),
+            Some(EnvLine::Entry(e)) if e.key == "CUSTOM_NEW_TOKEN" && e.is_secret
+        ));
     }
 }
