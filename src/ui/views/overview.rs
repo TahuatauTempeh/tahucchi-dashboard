@@ -6,9 +6,10 @@ use crate::ui::components::{badge_pill, draw_kpi_card, primary_pill_btn, seconda
 use crate::ui::format::{format_channel_named, format_num, format_ts};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
-    self, Align, Color32, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, Mesh, Pos2,
-    Rect, RichText, ScrollArea, Sense, Shape, Stroke, TextureOptions, Ui, Vec2,
+    self, Align, Color32, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect,
+    RichText, ScrollArea, Sense, Stroke, TextureOptions, Ui, Vec2,
 };
+use std::collections::VecDeque;
 use std::time::Instant;
 
 const LIVE2D_PORTRAIT_PNG: &[u8] = include_bytes!("../../../assets/tahucchi_live2d.png");
@@ -329,13 +330,15 @@ fn paint_live2d_stage(ui: &Ui, stage_rect: Rect, state: &mut AppState, theme: &T
         );
     }
 
-    let Some(tex) = &state.live2d_texture else {
-        return;
-    };
-
     let look_x = state.live2d_look[0];
     let look_y = state.live2d_look[1];
     let poke = state.live2d_poke_amp;
+
+    let (blink_amt, happy_poke) = compute_blink_state(state, t, poke);
+    let frame_idx = select_blink_frame_index(state.live2d_textures.len(), blink_amt, happy_poke);
+    let Some(tex) = state.live2d_textures.get(frame_idx) else {
+        return;
+    };
 
     let breath = (t * 2.2).sin() * 0.025;
     let bob_y = (t * 2.2).sin() * 4.0 + look_y * 6.0 + poke * 7.0;
@@ -369,7 +372,7 @@ fn paint_live2d_stage(ui: &Ui, stage_rect: Rect, state: &mut AppState, theme: &T
         theme.text_primary.gamma_multiply(0.14),
     );
 
-    // Framed rounded portrait
+    // Framed rounded portrait using pre-baked pixel-grid eye blink texture
     let frame_rect = img_rect.expand(4.0);
     painter.rect_filled(frame_rect, CornerRadius::same(18), theme.border);
     painter.image(
@@ -385,7 +388,28 @@ fn paint_live2d_stage(ui: &Ui, stage_rect: Rect, state: &mut AppState, theme: &T
         egui::StrokeKind::Inside,
     );
 
-    // Eye blink timing: periodic ~3.4s, manual Test Blink button, or happy poke squint
+    // Click poke sparkles
+    let mut i = state.live2d_sparks.len();
+    while i > 0 {
+        i -= 1;
+        state.live2d_sparks[i][0] += state.live2d_sparks[i][2];
+        state.live2d_sparks[i][1] += state.live2d_sparks[i][3];
+        state.live2d_sparks[i][4] -= 0.04;
+        let sp = state.live2d_sparks[i];
+        if sp[4] <= 0.0 {
+            state.live2d_sparks.remove(i);
+            continue;
+        }
+        let sz = 5.0 * sp[4].max(0.3);
+        painter.rect_filled(
+            Rect::from_center_size(Pos2::new(sp[0], sp[1]), Vec2::splat(sz)),
+            CornerRadius::same(1),
+            theme.accent.gamma_multiply(sp[4]),
+        );
+    }
+}
+
+fn compute_blink_state(state: &AppState, t: f32, poke: f32) -> (f32, bool) {
     let blink_phase = t % 3.4;
     let auto_blink = if blink_phase > 3.10 {
         ease_blink((blink_phase - 3.10) / 0.30)
@@ -411,43 +435,25 @@ fn paint_live2d_stage(ui: &Ui, stage_rect: Rect, state: &mut AppState, theme: &T
     let blink_amt = auto_blink.max(manual_blink).max(poke_squint);
     let happy_poke =
         poke_squint > 0.2 && poke_squint >= auto_blink && poke_squint >= manual_blink;
+    (blink_amt, happy_poke)
+}
 
-    // Exact sampled eye bounds relative to Image 3 portrait center
-    let left_eye = Rect::from_min_size(
-        Pos2::new(
-            center.x - 0.198 * draw_w,
-            center.y - 0.142 * draw_h,
-        ),
-        Vec2::new(0.132 * draw_w, 0.205 * draw_h),
-    );
-    let right_eye = Rect::from_min_size(
-        Pos2::new(
-            center.x + 0.060 * draw_w,
-            center.y - 0.146 * draw_h,
-        ),
-        Vec2::new(0.135 * draw_w, 0.208 * draw_h),
-    );
-    draw_live2d_eye_overlay(&painter, left_eye, blink_amt, happy_poke, look_x, look_y);
-    draw_live2d_eye_overlay(&painter, right_eye, blink_amt, happy_poke, look_x, look_y);
-
-    // Click poke sparkles
-    let mut i = state.live2d_sparks.len();
-    while i > 0 {
-        i -= 1;
-        state.live2d_sparks[i][0] += state.live2d_sparks[i][2];
-        state.live2d_sparks[i][1] += state.live2d_sparks[i][3];
-        state.live2d_sparks[i][4] -= 0.04;
-        let sp = state.live2d_sparks[i];
-        if sp[4] <= 0.0 {
-            state.live2d_sparks.remove(i);
-            continue;
-        }
-        let sz = 5.0 * sp[4].max(0.3);
-        painter.rect_filled(
-            Rect::from_center_size(Pos2::new(sp[0], sp[1]), Vec2::splat(sz)),
-            CornerRadius::same(1),
-            theme.accent.gamma_multiply(sp[4]),
-        );
+fn select_blink_frame_index(frame_count: usize, blink_amt: f32, happy_poke: bool) -> usize {
+    if frame_count < 6 {
+        return 0;
+    }
+    if happy_poke && blink_amt >= 0.45 {
+        5
+    } else if blink_amt >= 0.90 {
+        4
+    } else if blink_amt >= 0.70 {
+        3
+    } else if blink_amt >= 0.42 {
+        2
+    } else if blink_amt >= 0.16 {
+        1
+    } else {
+        0
     }
 }
 
@@ -457,101 +463,219 @@ pub(crate) fn ease_blink(progress: f32) -> f32 {
     (clamped * std::f32::consts::PI).sin().max(0.0).powf(1.35)
 }
 
-/// Draws cursor-tracking eye highlights and smooth curved skin-matched eyelids with zero boxy corners.
-fn draw_live2d_eye_overlay(
-    painter: &egui::Painter,
-    eye: Rect,
-    blink_amt: f32,
-    happy_poke: bool,
-    look_x: f32,
-    look_y: f32,
-) {
-    let ew = eye.width();
-    let eh = eye.height();
+/// Classifies pixels belonging to the cooler/darker eye cavities vs warm pinkish face skin.
+pub(crate) fn is_eye_pixel(r: u8, g: u8, b: u8) -> bool {
+    (r as i32 - b as i32) <= 20 || (r as u32 + g as u32 + b as u32) < 435
+}
 
-    if blink_amt < 0.45 {
-        let alpha = ((1.0 - blink_amt * 2.0) * 0.65).clamp(0.0, 1.0);
-        let glint = Pos2::new(
-            eye.left() + ew * 0.30 + look_x * ew * 0.07,
-            eye.top() + eh * 0.32 + look_y * eh * 0.07,
-        );
-        painter.circle_filled(
-            glint,
-            (ew * 0.09).max(1.5),
-            Color32::from_rgb(0xFF, 0xF6, 0xF0).gamma_multiply(alpha),
-        );
+/// Flood-fills connected eye pixels inside a bounded facial search window.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn detect_eye_mask(
+    rgba: &[u8],
+    w: usize,
+    h: usize,
+    seed_fx: f32,
+    seed_fy: f32,
+    x_min_f: f32,
+    x_max_f: f32,
+    y_min_f: f32,
+    y_max_f: f32,
+) -> Vec<bool> {
+    let mut mask = vec![false; w * h];
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return mask;
     }
 
-    if blink_amt <= 0.015 {
+    let x0 = ((w as f32 * x_min_f).floor() as isize).clamp(0, w as isize - 1) as usize;
+    let x1 = ((w as f32 * x_max_f).ceil() as isize).clamp(x0 as isize, w as isize - 1) as usize;
+    let y0 = ((h as f32 * y_min_f).floor() as isize).clamp(0, h as isize - 1) as usize;
+    let y1 = ((h as f32 * y_max_f).ceil() as isize).clamp(y0 as isize, h as isize - 1) as usize;
+
+    let sx_pref = ((w as f32 * seed_fx).round() as isize).clamp(x0 as isize, x1 as isize) as usize;
+    let sy_pref = ((h as f32 * seed_fy).round() as isize).clamp(y0 as isize, y1 as isize) as usize;
+
+    let mut start = None;
+    'search: for rad in 0..=4isize {
+        for dy in -rad..=rad {
+            for dx in -rad..=rad {
+                let cx = sx_pref as isize + dx;
+                let cy = sy_pref as isize + dy;
+                if cx >= x0 as isize && cx <= x1 as isize && cy >= y0 as isize && cy <= y1 as isize
+                {
+                    let (ux, uy) = (cx as usize, cy as usize);
+                    let i = (uy * w + ux) * 4;
+                    if is_eye_pixel(rgba[i], rgba[i + 1], rgba[i + 2]) {
+                        start = Some((ux, uy));
+                        break 'search;
+                    }
+                }
+            }
+        }
+    }
+
+    let Some((sx, sy)) = start else {
+        return mask;
+    };
+
+    let mut queue = VecDeque::new();
+    mask[sy * w + sx] = true;
+    queue.push_back((sx, sy));
+
+    while let Some((cx, cy)) = queue.pop_front() {
+        let neighbors = [
+            cx.checked_sub(1).map(|nx| (nx, cy)),
+            if cx + 1 <= x1 { Some((cx + 1, cy)) } else { None },
+            cy.checked_sub(1).map(|ny| (cx, ny)),
+            if cy + 1 <= y1 { Some((cx, cy + 1)) } else { None },
+        ];
+        for (nx, ny) in neighbors.into_iter().flatten() {
+            if nx < x0 || nx > x1 || ny < y0 || ny > y1 {
+                continue;
+            }
+            let idx = ny * w + nx;
+            if mask[idx] {
+                continue;
+            }
+            let p = idx * 4;
+            if is_eye_pixel(rgba[p], rgba[p + 1], rgba[p + 2]) {
+                mask[idx] = true;
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+
+    mask
+}
+
+/// Paints pixelated eyelids & lash line strictly within each detected eye mask.
+pub(crate) fn bake_blink_frame(
+    base_rgba: &[u8],
+    w: usize,
+    h: usize,
+    left_mask: &[bool],
+    right_mask: &[bool],
+    blink_amt: f32,
+    happy_poke: bool,
+) -> Vec<u8> {
+    let mut out = base_rgba.to_vec();
+    if blink_amt <= 0.01 {
+        return out;
+    }
+    paint_eye_mask_blink(base_rgba, &mut out, w, h, left_mask, blink_amt, happy_poke);
+    paint_eye_mask_blink(base_rgba, &mut out, w, h, right_mask, blink_amt, happy_poke);
+    out
+}
+
+fn paint_eye_mask_blink(
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    mask: &[bool],
+    blink_amt: f32,
+    happy_poke: bool,
+) {
+    let mut min_x = w;
+    let mut max_x = 0usize;
+    let mut col_top = vec![usize::MAX; w];
+    let mut col_bot = vec![0usize; w];
+
+    for y in 0..h {
+        for x in 0..w {
+            if mask[y * w + x] {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                col_top[x] = col_top[x].min(y);
+                col_bot[x] = col_bot[x].max(y);
+            }
+        }
+    }
+
+    if min_x > max_x {
         return;
     }
 
-    const SEGMENTS: usize = 16;
-    let cx = eye.center().x;
-    let cy = eye.center().y;
-    let rx = ew * 0.58;
-    let ry = eh * 0.56;
+    let mid_x = (min_x + max_x) as f32 * 0.5;
+    let half_w = ((max_x - min_x) as f32 * 0.5).max(1.0);
 
-    let upper_stop_y = eye.top() + eh * 0.72 * blink_amt;
-    let curve_dip = if happy_poke {
-        -eh * 0.14 * blink_amt
-    } else {
-        eh * 0.11 * blink_amt
-    };
+    for x in min_x..=max_x {
+        let top_y = col_top[x];
+        let bot_y = col_bot[x];
+        if top_y > bot_y {
+            continue;
+        }
 
-    let upper_top_col = Color32::from_rgb(0xCE, 0xA4, 0xAE);
-    let upper_bot_col = Color32::from_rgb(0xD4, 0x9E, 0xA5);
-    let lower_top_col = Color32::from_rgb(0xD5, 0x9A, 0xA0);
-    let lower_bot_col = Color32::from_rgba_unmultiplied(0xD5, 0x9A, 0xA0, 220);
+        let top_skin = sample_skin_vertical(src, mask, w, h, x, top_y, -1, [0xCE, 0xA4, 0xAE]);
+        let bot_skin = sample_skin_vertical(src, mask, w, h, x, bot_y, 1, [0xD2, 0x9E, 0xA6]);
 
-    let mut upper_mesh = Mesh::default();
-    let mut lower_mesh = Mesh::default();
-    let mut lash_pts = Vec::with_capacity(SEGMENTS + 1);
-
-    for i in 0..=SEGMENTS {
-        let u = (i as f32 / SEGMENTS as f32) * 2.0 - 1.0;
-        let x = cx + u * rx;
+        let u = ((x as f32 - mid_x) / half_w).clamp(-1.0, 1.0);
         let arch = (1.0 - u * u).max(0.0);
-        let half_h = ry * arch.sqrt();
-        let oval_top = cy - half_h;
-        let oval_bot = cy + half_h;
+        let col_h = (bot_y - top_y + 1) as f32;
+        let curve_dip = if happy_poke {
+            -col_h * 0.14 * blink_amt
+        } else {
+            col_h * 0.10 * blink_amt
+        };
 
-        let meet_y = (upper_stop_y + curve_dip * arch).clamp(oval_top, oval_bot);
-        upper_mesh.colored_vertex(Pos2::new(x, oval_top), upper_top_col);
-        upper_mesh.colored_vertex(Pos2::new(x, meet_y), upper_bot_col);
+        let upper_y = (top_y as f32 + col_h * 0.68 * blink_amt + curve_dip * arch)
+            .clamp(top_y as f32, bot_y as f32);
+        let lower_y = (bot_y as f32 - col_h * 0.24 * blink_amt * arch.powf(0.8))
+            .clamp(upper_y, bot_y as f32);
+        let lash_y = upper_y.round() as usize;
 
-        let lower_rise = eh * 0.30 * blink_amt * arch.powf(0.8);
-        let lower_top = (oval_bot - lower_rise).clamp(meet_y.max(oval_top), oval_bot);
-        lower_mesh.colored_vertex(Pos2::new(x, lower_top), lower_top_col);
-        lower_mesh.colored_vertex(Pos2::new(x, oval_bot), lower_bot_col);
-
-        if i > 0 && i < SEGMENTS {
-            lash_pts.push(Pos2::new(x, meet_y));
+        for y in top_y..=bot_y {
+            if !mask[y * w + x] {
+                continue;
+            }
+            let p = (y * w + x) * 4;
+            if blink_amt >= 0.25 && y == lash_y {
+                dst[p] = 0x47;
+                dst[p + 1] = 0x30;
+                dst[p + 2] = 0x2C;
+                dst[p + 3] = 255;
+            } else if (y as f32) < upper_y {
+                dst[p] = top_skin[0];
+                dst[p + 1] = top_skin[1];
+                dst[p + 2] = top_skin[2];
+                dst[p + 3] = 255;
+            } else if (y as f32) > lower_y {
+                dst[p] = bot_skin[0];
+                dst[p + 1] = bot_skin[1];
+                dst[p + 2] = bot_skin[2];
+                dst[p + 3] = 255;
+            }
         }
-
-        if i > 0 {
-            let base = ((i - 1) * 2) as u32;
-            upper_mesh.add_triangle(base, base + 1, base + 2);
-            upper_mesh.add_triangle(base + 1, base + 3, base + 2);
-            lower_mesh.add_triangle(base, base + 1, base + 2);
-            lower_mesh.add_triangle(base + 1, base + 3, base + 2);
-        }
-    }
-
-    painter.add(Shape::mesh(upper_mesh));
-    painter.add(Shape::mesh(lower_mesh));
-
-    if blink_amt > 0.22 && lash_pts.len() >= 2 {
-        let alpha = ((blink_amt - 0.22) / 0.35).clamp(0.0, 1.0);
-        let lash_col = Color32::from_rgb(0x47, 0x30, 0x2C).gamma_multiply(alpha);
-        painter.add(Shape::line(
-            lash_pts,
-            Stroke::new((eh * 0.10).max(1.5), lash_col),
-        ));
     }
 }
 
-/// Decodes and caches the Live2D portrait texture, applying nearest-neighbor pixelation when enabled.
+fn sample_skin_vertical(
+    src: &[u8],
+    mask: &[bool],
+    w: usize,
+    h: usize,
+    x: usize,
+    edge_y: usize,
+    step: isize,
+    fallback: [u8; 3],
+) -> [u8; 3] {
+    for off in 1..=4isize {
+        let sy = edge_y as isize + step * off;
+        if sy < 0 || sy >= h as isize {
+            break;
+        }
+        let uy = sy as usize;
+        if mask[uy * w + x] {
+            continue;
+        }
+        let p = (uy * w + x) * 4;
+        if src[p] > 170 {
+            return [src[p], src[p + 1], src[p + 2]];
+        }
+    }
+    fallback
+}
+
+/// Decodes, detects both eyes on the active pixel grid, and caches 6 pre-baked blink textures.
 fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
     if state.live2d_rgba.is_none() {
         if let Ok(decoded) = image::load_from_memory(LIVE2D_PORTRAIT_PNG) {
@@ -562,7 +686,7 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
     }
 
     let wanted_key = (state.config.live2d_pixelated, state.config.live2d_pixel_res);
-    if state.live2d_texture.is_some() && state.live2d_tex_key == wanted_key {
+    if !state.live2d_textures.is_empty() && state.live2d_tex_key == wanted_key {
         return;
     }
 
@@ -570,7 +694,7 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
         return;
     };
 
-    let (img, opts) = if wanted_key.0 {
+    let (w, h, base_rgba, opts) = if wanted_key.0 {
         let target_h = wanted_key.1.clamp(48, 140) as usize;
         let target_w = ((src_w * target_h) / src_h.max(1)).max(40);
         let mut out = vec![0u8; target_w * target_h * 4];
@@ -583,19 +707,37 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
                 out[di..di + 4].copy_from_slice(&src_rgba[si..si + 4]);
             }
         }
-        (
-            ColorImage::from_rgba_unmultiplied([target_w, target_h], &out),
-            TextureOptions::NEAREST,
-        )
+        (target_w, target_h, out, TextureOptions::NEAREST)
     } else {
-        (
-            ColorImage::from_rgba_unmultiplied([src_w, src_h], src_rgba),
-            TextureOptions::LINEAR,
-        )
+        (src_w, src_h, src_rgba.clone(), TextureOptions::LINEAR)
     };
 
+    let left_mask = detect_eye_mask(&base_rgba, w, h, 0.365, 0.48, 0.29, 0.44, 0.37, 0.57);
+    let right_mask = detect_eye_mask(&base_rgba, w, h, 0.630, 0.48, 0.55, 0.71, 0.37, 0.57);
+
+    let specs = [
+        (0.0_f32, false),
+        (0.28, false),
+        (0.58, false),
+        (0.86, false),
+        (1.0, false),
+        (1.0, true),
+    ];
+
+    state.live2d_textures = specs
+        .iter()
+        .enumerate()
+        .map(|(idx, (amt, happy))| {
+            let frame_rgba = if *amt <= 0.01 {
+                base_rgba.clone()
+            } else {
+                bake_blink_frame(&base_rgba, w, h, &left_mask, &right_mask, *amt, *happy)
+            };
+            let img = ColorImage::from_rgba_unmultiplied([w, h], &frame_rgba);
+            ctx.load_texture(format!("tahucchi_live2d_blink_{idx}"), img, opts)
+        })
+        .collect();
     state.live2d_tex_key = wanted_key;
-    state.live2d_texture = Some(ctx.load_texture("tahucchi_live2d_hero", img, opts));
 }
 
 /// Renders the floating pop-up modal when one of the bottom dock tabs is active.
@@ -979,7 +1121,7 @@ fn render_local_console(ui: &mut Ui, runner: &BotRunner, theme: &ThemePalette) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ease_blink, LIVE2D_PORTRAIT_PNG};
+    use super::{bake_blink_frame, detect_eye_mask, ease_blink, LIVE2D_PORTRAIT_PNG};
 
     #[test]
     fn live2d_portrait_asset_decodes_cleanly() {
@@ -996,5 +1138,42 @@ mod tests {
         assert!((ease_blink(0.5) - 1.0).abs() < 1e-5);
         assert!(ease_blink(1.0) < 1e-5);
         assert_eq!(ease_blink(1.5), 0.0);
+    }
+
+    #[test]
+    fn detects_eyes_and_bakes_blink_only_inside_eye_masks() {
+        let decoded = image::load_from_memory(LIVE2D_PORTRAIT_PNG)
+            .expect("bundled tahucchi_live2d.png should decode")
+            .to_rgba8();
+        let (sw, sh) = (decoded.width() as usize, decoded.height() as usize);
+        let src_raw = decoded.into_raw();
+
+        let (w, h) = (168usize, 84usize);
+        let mut small = vec![0u8; w * h * 4];
+        for y in 0..h {
+            let sy = (y * sh) / h;
+            for x in 0..w {
+                let sx = (x * sw) / w;
+                let si = (sy * sw + sx) * 4;
+                let di = (y * w + x) * 4;
+                small[di..di + 4].copy_from_slice(&src_raw[si..si + 4]);
+            }
+        }
+
+        let left = detect_eye_mask(&small, w, h, 0.365, 0.48, 0.29, 0.44, 0.37, 0.57);
+        let right = detect_eye_mask(&small, w, h, 0.630, 0.48, 0.55, 0.71, 0.37, 0.57);
+        assert!(left.iter().filter(|&&m| m).count() > 80);
+        assert!(right.iter().filter(|&&m| m).count() > 80);
+
+        let closed = bake_blink_frame(&small, w, h, &left, &right, 1.0, false);
+        let mut changed = 0usize;
+        for idx in 0..(w * h) {
+            let p = idx * 4;
+            if closed[p..p + 4] != small[p..p + 4] {
+                assert!(left[idx] || right[idx], "blink modified pixel outside eye masks");
+                changed += 1;
+            }
+        }
+        assert!(changed > 80);
     }
 }

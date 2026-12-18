@@ -140,7 +140,7 @@ pub struct AppState {
     // Console, Live2D Hero & Pop-Up Dock state
     pub overview_popup: Option<OverviewPopup>,
     pub live2d_rgba: Option<(usize, usize, Vec<u8>)>,
-    pub live2d_texture: Option<egui::TextureHandle>,
+    pub live2d_textures: Vec<egui::TextureHandle>,
     pub live2d_tex_key: (bool, u32),
     pub live2d_look: [f32; 2],
     pub live2d_poke_amp: f32,
@@ -197,7 +197,7 @@ impl AppState {
             auto_scroll_logs: true,
             overview_popup: None,
             live2d_rgba: None,
-            live2d_texture: None,
+            live2d_textures: Vec::new(),
             live2d_tex_key,
             live2d_look: [0.0, 0.0],
             live2d_poke_amp: 0.0,

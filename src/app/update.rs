@@ -188,12 +188,12 @@ pub fn handle_message(
         }
         AppMessage::SetLive2dPixelated(enabled) => {
             state.config.live2d_pixelated = enabled;
-            state.live2d_texture = None;
+            state.live2d_textures.clear();
             let _ = state.config.save();
         }
         AppMessage::SetLive2dPixelRes(res) => {
             state.config.live2d_pixel_res = res.clamp(48, 140);
-            state.live2d_texture = None;
+            state.live2d_textures.clear();
             let _ = state.config.save();
         }
         AppMessage::ClearLogs => {
