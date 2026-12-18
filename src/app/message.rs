@@ -1,4 +1,4 @@
-use crate::app::state::{CustomizeSection, Route, ServerSubView, UsageRange};
+use crate::app::state::{CustomizeSection, OverviewPopup, Route, ServerSubView, UsageRange};
 
 // --- APP EVENTS / MESSAGES ---
 // Every UI click sends one of these messages to keep state updates clean
@@ -32,7 +32,10 @@ pub enum AppMessage {
     RefreshData,
     StartBot,
     StopBot,
-    SetOverviewLogMode(bool),
+    ToggleOverviewPopup(OverviewPopup),
+    CloseOverviewPopup,
+    SetLive2dPixelated(bool),
+    SetLive2dPixelRes(u32),
     ClearLogs,
     SelectCustomizeSection(CustomizeSection),
     ToggleSettingsSection(String),

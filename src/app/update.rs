@@ -176,8 +176,25 @@ pub fn handle_message(
             runner.stop();
             state.set_status(true, "Stopped local bot.");
         }
-        AppMessage::SetOverviewLogMode(console_mode) => {
-            state.overview_console_mode = console_mode;
+        AppMessage::ToggleOverviewPopup(popup) => {
+            if state.overview_popup == Some(popup) {
+                state.overview_popup = None;
+            } else {
+                state.overview_popup = Some(popup);
+            }
+        }
+        AppMessage::CloseOverviewPopup => {
+            state.overview_popup = None;
+        }
+        AppMessage::SetLive2dPixelated(enabled) => {
+            state.config.live2d_pixelated = enabled;
+            state.live2d_texture = None;
+            let _ = state.config.save();
+        }
+        AppMessage::SetLive2dPixelRes(res) => {
+            state.config.live2d_pixel_res = res.clamp(48, 140);
+            state.live2d_texture = None;
+            let _ = state.config.save();
         }
         AppMessage::ClearLogs => {
             runner.clear_logs();
