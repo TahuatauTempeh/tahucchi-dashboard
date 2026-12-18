@@ -93,13 +93,13 @@ impl AppConfig {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EnvLine {
     Raw(String),
     Entry(EnvEntry),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvEntry {
     pub key: String,
     pub value: String,
@@ -115,11 +115,7 @@ pub fn is_secret_key(key: &str) -> bool {
         || upper == "DATABASE_URL"
 }
 
-pub fn load_env_file(path: &Path) -> Result<Vec<EnvLine>, String> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+pub fn parse_env_str(raw: &str) -> Vec<EnvLine> {
     let mut lines = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -145,10 +141,10 @@ pub fn load_env_file(path: &Path) -> Result<Vec<EnvLine>, String> {
             lines.push(EnvLine::Raw(line.to_string()));
         }
     }
-    Ok(lines)
+    lines
 }
 
-pub fn save_env_file(path: &Path, lines: &[EnvLine]) -> Result<(), String> {
+pub fn format_env_lines(lines: &[EnvLine]) -> String {
     let mut out = String::new();
     for line in lines {
         match line {
@@ -166,6 +162,19 @@ pub fn save_env_file(path: &Path, lines: &[EnvLine]) -> Result<(), String> {
             }
         }
     }
+    out
+}
+
+pub fn load_env_file(path: &Path) -> Result<Vec<EnvLine>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    Ok(parse_env_str(&raw))
+}
+
+pub fn save_env_file(path: &Path, lines: &[EnvLine]) -> Result<(), String> {
+    let out = format_env_lines(lines);
     let tmp = path.with_extension("env.tmp");
     fs::write(&tmp, out).map_err(|e| e.to_string())?;
     fs::rename(&tmp, path).map_err(|e| e.to_string())
@@ -180,4 +189,24 @@ pub fn find_env_value(lines: &[EnvLine], key: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_parsing_and_secret_detection_round_trip() {
+        let sample = "# Comment\nGROQ_API_KEY=dummy_api_key_123\nBRAIN_MODE=\"cloud\"\n";
+        let lines = parse_env_str(sample);
+        assert_eq!(find_env_value(&lines, "GROQ_API_KEY").as_deref(), Some("dummy_api_key_123"));
+        assert_eq!(find_env_value(&lines, "BRAIN_MODE").as_deref(), Some("cloud"));
+        assert!(is_secret_key("GROQ_API_KEY"));
+        assert!(is_secret_key("DATABASE_URL"));
+        assert!(!is_secret_key("BRAIN_MODE"));
+
+        let saved = format_env_lines(&lines);
+        let reparsed = parse_env_str(&saved);
+        assert_eq!(lines, reparsed);
+    }
 }

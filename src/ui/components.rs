@@ -1,0 +1,224 @@
+use crate::ui::theme::ThemePalette;
+use eframe::egui::{
+    self, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, Response, RichText, Sense,
+    Stroke, StrokeKind, Ui, Vec2,
+};
+
+pub fn pill_button(
+    ui: &mut Ui,
+    label: &str,
+    bg: Color32,
+    hover_bg: Color32,
+    fg: Color32,
+    border: Stroke,
+    enabled: bool,
+) -> Response {
+    let text_color = if enabled { fg } else { fg.gamma_multiply(0.5) };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), text_color);
+    let desired = Vec2::new((galley.size().x + 26.0).max(68.0), 28.0);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(desired, sense);
+    if ui.is_rect_visible(rect) {
+        let fill = if !enabled {
+            bg.gamma_multiply(0.5)
+        } else if response.hovered() {
+            hover_bg
+        } else {
+            bg
+        };
+        let radius = CornerRadius::same(14);
+        ui.painter().rect_filled(rect, radius, fill);
+        if border != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(rect, radius, border, StrokeKind::Inside);
+        }
+        ui.painter().galley(
+            Pos2::new(
+                rect.center().x - galley.size().x * 0.5,
+                rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            text_color,
+        );
+    }
+    response
+}
+
+pub fn primary_pill_btn(
+    ui: &mut Ui,
+    theme: &ThemePalette,
+    label: &str,
+    enabled: bool,
+) -> Response {
+    pill_button(
+        ui,
+        label,
+        theme.accent,
+        theme.accent_hover,
+        Color32::WHITE,
+        Stroke::NONE,
+        enabled,
+    )
+}
+
+pub fn secondary_pill_btn(
+    ui: &mut Ui,
+    theme: &ThemePalette,
+    label: &str,
+    enabled: bool,
+) -> Response {
+    pill_button(
+        ui,
+        label,
+        theme.btn_sec_bg,
+        theme.btn_sec_hover,
+        theme.btn_sec_fg,
+        Stroke::new(1.0_f32, theme.btn_sec_outline),
+        enabled,
+    )
+}
+
+pub fn danger_pill_btn(ui: &mut Ui, theme: &ThemePalette, label: &str, enabled: bool) -> Response {
+    pill_button(
+        ui,
+        label,
+        theme.danger,
+        theme.danger.gamma_multiply(0.82),
+        Color32::WHITE,
+        Stroke::NONE,
+        enabled,
+    )
+}
+
+pub fn badge_pill(ui: &mut Ui, text: &str, fill: Color32, fg: Color32, border: Color32) {
+    Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, border))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(9, 3))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(text)
+                    .font(FontId::proportional(11.5))
+                    .strong()
+                    .color(fg),
+            );
+        });
+}
+
+pub fn draw_kpi_card(
+    ui: &mut Ui,
+    theme: &ThemePalette,
+    title: &str,
+    value: String,
+    subtitle: &str,
+    accent: Color32,
+) {
+    theme.card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(
+            RichText::new(title)
+                .font(FontId::proportional(11.0))
+                .strong()
+                .color(theme.text_secondary),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(value)
+                .font(FontId::proportional(22.0))
+                .strong()
+                .color(accent),
+        );
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(subtitle)
+                .font(FontId::proportional(11.5))
+                .color(theme.text_secondary),
+        );
+    });
+}
+
+pub fn segmented_nav(
+    ui: &mut Ui,
+    theme: &ThemePalette,
+    tabs: &[&str],
+    active_idx: usize,
+) -> Option<usize> {
+    let count = tabs.len().max(1);
+    let track_width = 450.0_f32;
+    let track_height = 34.0_f32;
+    let pad = 4.0_f32;
+
+    let (track_rect, _) =
+        ui.allocate_exact_size(Vec2::new(track_width, track_height), Sense::hover());
+
+    ui.painter()
+        .rect_filled(track_rect, CornerRadius::same(17), theme.nav_track_bg);
+    ui.painter().rect_stroke(
+        track_rect,
+        CornerRadius::same(17),
+        Stroke::new(1.0_f32, theme.nav_track_border),
+        StrokeKind::Inside,
+    );
+
+    let inner_w = track_rect.width() - pad * 2.0;
+    let slot_w = inner_w / count as f32;
+    let anim_x = ui
+        .ctx()
+        .animate_value_with_time(egui::Id::new("pebble_seg_nav_idx"), active_idx as f32, 0.18);
+
+    let ind_x = track_rect.left() + pad + anim_x * slot_w;
+    let ind_rect = Rect::from_min_size(
+        Pos2::new(ind_x, track_rect.top() + pad),
+        Vec2::new(slot_w, track_height - pad * 2.0),
+    );
+    ui.painter()
+        .rect_filled(ind_rect, CornerRadius::same(13), theme.nav_active_bg);
+    ui.painter().rect_stroke(
+        ind_rect,
+        CornerRadius::same(13),
+        Stroke::new(1.0_f32, theme.nav_active_border),
+        StrokeKind::Inside,
+    );
+
+    let mut clicked = None;
+    for (idx, label) in tabs.iter().enumerate() {
+        let slot_rect = Rect::from_min_size(
+            Pos2::new(
+                track_rect.left() + pad + idx as f32 * slot_w,
+                track_rect.top() + pad,
+            ),
+            Vec2::new(slot_w, track_height - pad * 2.0),
+        );
+        let resp = ui.interact(
+            slot_rect,
+            egui::Id::new(("pebble_seg_tab", idx)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            clicked = Some(idx);
+        }
+        let fg = if idx == active_idx {
+            theme.nav_active_fg
+        } else if resp.hovered() {
+            theme.nav_active_fg.gamma_multiply(0.9)
+        } else {
+            theme.nav_inactive_fg
+        };
+        let galley =
+            ui.painter()
+                .layout_no_wrap((*label).to_owned(), FontId::proportional(12.5), fg);
+        ui.painter().galley(
+            Pos2::new(
+                slot_rect.center().x - galley.size().x * 0.5,
+                slot_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            fg,
+        );
+    }
+
+    clicked
+}

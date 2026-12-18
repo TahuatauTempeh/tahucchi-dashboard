@@ -1,0 +1,71 @@
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub struct ChatRow {
+    pub id: i64,
+    pub channel_id: String,
+    pub role: String,
+    pub content: String,
+    pub created_at: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct UserProfile {
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub traits: String,
+    pub is_creator: bool,
+    pub is_offended: bool,
+    pub offended_reason: String,
+    pub message_count: i64,
+    pub last_seen: f64,
+}
+
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
+pub struct McWorld {
+    pub world_id: String,
+    pub world_name: String,
+    pub host_type: String,
+    pub last_seen: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModelUsage {
+    pub model: String,
+    pub requests: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub total_tokens: i64,
+    pub rate_limits: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DbSnapshot {
+    pub connected: bool,
+    pub backend_label: String,
+    pub error: Option<String>,
+    pub mood: String,
+    pub mood_next_shift: f64,
+    pub messages: Vec<ChatRow>,
+    pub profiles: Vec<UserProfile>,
+    pub worlds: Vec<McWorld>,
+    pub today_usage: Vec<ModelUsage>,
+    pub week_usage: Vec<ModelUsage>,
+    pub total_messages_count: i64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LogLevel {
+    Info,
+    Error,
+    Voice,
+    Mc,
+}
+
+#[derive(Clone, Debug)]
+pub struct LogLine {
+    pub timestamp: String,
+    pub level: LogLevel,
+    pub text: String,
+}

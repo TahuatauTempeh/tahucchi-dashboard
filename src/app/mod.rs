@@ -1,0 +1,94 @@
+pub mod message;
+pub mod state;
+pub mod update;
+
+use crate::services::config_service::{find_env_value, load_env_file, AppConfig};
+use crate::services::db_repository::{DbCommand, DbEvent, DbWorker};
+use crate::services::process_service::BotRunner;
+use crate::ui;
+use crate::ui::theme;
+use eframe::egui;
+use state::AppState;
+use std::time::{Duration, Instant};
+
+pub struct TahucchiDashboardApp {
+    state: AppState,
+    db: DbWorker,
+    runner: BotRunner,
+}
+
+impl TahucchiDashboardApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let config = AppConfig::load();
+        theme::by_name(&config.theme).apply_visuals(&cc.egui_ctx);
+
+        let env_lines = load_env_file(&config.env_path()).unwrap_or_default();
+        let db_url = find_env_value(&env_lines, "DATABASE_URL");
+        let sqlite_path = config.sqlite_path();
+        let db = DbWorker::spawn(db_url, sqlite_path);
+
+        Self {
+            state: AppState::new(config, env_lines),
+            db,
+            runner: BotRunner::new(),
+        }
+    }
+
+    fn poll_background(&mut self) {
+        for evt in self.db.poll_events() {
+            match evt {
+                DbEvent::Snapshot(snap) => {
+                    self.state.snapshot = snap;
+                    if self.state.selected_user_id.is_none() {
+                        self.state.selected_user_id = self
+                            .state
+                            .snapshot
+                            .profiles
+                            .first()
+                            .map(|p| p.user_id.clone());
+                    }
+                    if self.state.selected_channel.is_none() {
+                        self.state.selected_channel = self
+                            .state
+                            .snapshot
+                            .messages
+                            .last()
+                            .map(|m| m.channel_id.clone());
+                    }
+                }
+                DbEvent::ActionStatus { ok, message } => {
+                    self.state.set_status(ok, message);
+                }
+            }
+        }
+
+        if let Some((_, _, at)) = &self.state.status_banner {
+            if at.elapsed() > Duration::from_secs(6) {
+                self.state.status_banner = None;
+            }
+        }
+
+        if self.state.last_refresh.elapsed() >= Duration::from_secs(15) {
+            self.state.last_refresh = Instant::now();
+            self.db.send(DbCommand::Refresh);
+        }
+    }
+}
+
+impl eframe::App for TahucchiDashboardApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_background();
+
+        let is_running = self.runner.is_running();
+        if is_running {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else {
+            ctx.request_repaint_after(Duration::from_secs(2));
+        }
+
+        let messages = ui::render(ctx, &mut self.state, &self.runner, is_running);
+        for msg in messages {
+            update::handle_message(&mut self.state, msg, &self.db, &mut self.runner);
+        }
+    }
+}

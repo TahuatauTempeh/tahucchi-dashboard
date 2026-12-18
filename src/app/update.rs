@@ -1,0 +1,134 @@
+use crate::app::message::AppMessage;
+use crate::app::state::AppState;
+use crate::services::config_service::{find_env_value, load_env_file, save_env_file};
+use crate::services::db_repository::{DbCommand, DbWorker};
+use crate::services::process_service::BotRunner;
+use std::time::Instant;
+
+pub fn handle_message(
+    state: &mut AppState,
+    msg: AppMessage,
+    db: &DbWorker,
+    runner: &mut BotRunner,
+) {
+    match msg {
+        AppMessage::Navigate(route) => {
+            state.active_route = route;
+        }
+        AppMessage::SelectTheme(name) => {
+            state.config.theme = name;
+            let _ = state.config.save();
+        }
+        AppMessage::RefreshData => {
+            state.last_refresh = Instant::now();
+            db.send(DbCommand::Refresh);
+        }
+        AppMessage::StartBot => match runner.start(&state.config.tahucchi_dir) {
+            Ok(()) => state.set_status(true, "Started local bot process."),
+            Err(err) => state.set_status(false, err),
+        },
+        AppMessage::StopBot => {
+            runner.stop();
+            state.set_status(true, "Stopped local bot.");
+        }
+        AppMessage::ClearLogs => {
+            runner.clear_logs();
+        }
+        AppMessage::SetMood(mood) => {
+            db.send(DbCommand::SetMood(mood));
+        }
+        AppMessage::ApplyAppSettings => {
+            state.config.tahucchi_dir = state.dir_input.trim().to_string();
+            if let Ok(parsed) = state.budget_input.trim().parse::<i64>() {
+                if parsed > 0 {
+                    state.config.daily_token_budget = parsed;
+                }
+            }
+            match state.config.save() {
+                Ok(()) => reload_env_and_reconnect(state, db),
+                Err(err) => state.set_status(false, err),
+            }
+        }
+        AppMessage::ToggleSecrets => {
+            state.show_secrets = !state.show_secrets;
+        }
+        AppMessage::ReloadEnv => {
+            reload_env_and_reconnect(state, db);
+        }
+        AppMessage::SaveEnv => match save_env_file(&state.config.env_path(), &state.env_lines) {
+            Ok(()) => reload_env_and_reconnect(state, db),
+            Err(err) => state.set_status(false, format!("Save failed: {err}")),
+        },
+        AppMessage::SelectChannel(ch) => {
+            state.selected_channel = Some(ch);
+        }
+        AppMessage::SelectUser(uid) => {
+            state.selected_user_id = Some(uid);
+        }
+        AppMessage::ForgiveUser(uid) => {
+            db.send(DbCommand::ForgiveUser(uid));
+        }
+        AppMessage::RemoveTrait {
+            user_id,
+            trait_index,
+        } => {
+            if let Some(prof) = state
+                .snapshot
+                .profiles
+                .iter()
+                .find(|p| p.user_id == user_id)
+            {
+                let mut traits = split_traits(&prof.traits);
+                if trait_index < traits.len() {
+                    traits.remove(trait_index);
+                    db.send(DbCommand::UpdateTraits {
+                        user_id,
+                        traits: traits.join(" | "),
+                    });
+                }
+            }
+        }
+        AppMessage::AddTrait(user_id) => {
+            let clean = state.new_trait_input.trim().replace('|', "-");
+            if !clean.is_empty() {
+                if let Some(prof) = state
+                    .snapshot
+                    .profiles
+                    .iter()
+                    .find(|p| p.user_id == user_id)
+                {
+                    let mut traits = split_traits(&prof.traits);
+                    traits.push(clean);
+                    state.new_trait_input.clear();
+                    db.send(DbCommand::UpdateTraits {
+                        user_id,
+                        traits: traits.join(" | "),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn reload_env_and_reconnect(state: &mut AppState, db: &DbWorker) {
+    match load_env_file(&state.config.env_path()) {
+        Ok(lines) => {
+            state.env_lines = lines;
+            let db_url = find_env_value(&state.env_lines, "DATABASE_URL");
+            db.send(DbCommand::Configure {
+                database_url: db_url,
+                sqlite_path: state.config.sqlite_path(),
+            });
+            state.set_status(true, "Reloaded .env & reconnected.");
+        }
+        Err(err) => state.set_status(false, format!("Failed to read .env: {err}")),
+    }
+}
+
+pub fn split_traits(raw: &str) -> Vec<String> {
+    raw.split('|')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}

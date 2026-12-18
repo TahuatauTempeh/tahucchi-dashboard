@@ -1,8 +1,7 @@
 mod app;
-mod config;
-mod db;
-mod runner;
-mod theme;
+mod domain;
+mod services;
+mod ui;
 
 use app::TahucchiDashboardApp;
 use eframe::egui;

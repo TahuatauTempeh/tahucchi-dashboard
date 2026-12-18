@@ -1,3 +1,4 @@
+use crate::domain::{LogLevel, LogLine};
 use chrono::Local;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
@@ -5,21 +6,6 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LogLevel {
-    Info,
-    Error,
-    Voice,
-    Mc,
-}
-
-#[derive(Clone)]
-pub struct LogLine {
-    pub timestamp: String,
-    pub level: LogLevel,
-    pub text: String,
-}
 
 pub struct BotRunner {
     child: Option<Child>,

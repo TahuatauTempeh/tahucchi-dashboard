@@ -47,6 +47,9 @@ jobs:
             libssl-dev \
             pkg-config
 
+      - name: Run unit tests
+        run: cargo test --locked
+
       - name: Build release binary
         run: cargo build --release --locked
 
@@ -69,9 +72,9 @@ jobs:
             <key>CFBundleIdentifier</key>
             <string>com.tahucchi.dashboard</string>
             <key>CFBundleVersion</key>
-            <string>0.1.0</string>
+            <string>0.2.0</string>
             <key>CFBundleShortVersionString</key>
-            <string>0.1.0</string>
+            <string>0.2.0</string>
             <key>CFBundleExecutable</key>
             <string>tahucchi-dashboard</string>
             <key>CFBundlePackageType</key>
