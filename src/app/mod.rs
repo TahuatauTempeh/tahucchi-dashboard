@@ -27,7 +27,7 @@ impl TahucchiDashboardApp {
         let db_url = find_env_value(&env_lines, "DATABASE_URL");
         let discord_token = find_env_value(&env_lines, "DISCORD_TOKEN");
         let sqlite_path = config.sqlite_path();
-        let db = DbWorker::spawn(db_url, sqlite_path, discord_token);
+        let db = DbWorker::spawn(db_url, sqlite_path, discord_token, config.fetch_discord_meta);
 
         Self {
             state: AppState::new(config, env_lines),
@@ -70,7 +70,8 @@ impl TahucchiDashboardApp {
             }
         }
 
-        if self.state.last_refresh.elapsed() >= Duration::from_secs(15) {
+        let interval = self.state.config.refresh_interval_secs;
+        if interval > 0 && self.state.last_refresh.elapsed() >= Duration::from_secs(interval) {
             self.state.last_refresh = Instant::now();
             self.db.send(DbCommand::Refresh);
         }

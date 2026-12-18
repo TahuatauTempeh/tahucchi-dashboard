@@ -43,6 +43,15 @@ pub struct ModelUsage {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct DiscordUserMeta {
+    pub display_name: Option<String>,
+    pub username: Option<String>,
+    pub is_bot: bool,
+    pub accent_color: Option<[u8; 3]>,
+    pub avatar_rgba: Option<(usize, usize, Vec<u8>)>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct DbSnapshot {
     pub connected: bool,
     pub backend_label: String,
@@ -58,6 +67,7 @@ pub struct DbSnapshot {
     pub week_usage: Vec<ModelUsage>,
     pub total_messages_count: i64,
     pub channel_names: HashMap<String, String>,
+    pub discord_users: HashMap<String, DiscordUserMeta>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
