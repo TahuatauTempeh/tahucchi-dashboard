@@ -1,0 +1,4 @@
+/target/
+dashboard_config.json
+.DS_Store
+.idea/

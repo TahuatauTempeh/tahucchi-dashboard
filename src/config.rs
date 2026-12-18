@@ -1,0 +1,183 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub theme: String,
+    pub tahucchi_dir: String,
+    pub daily_token_budget: i64,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme: "Midnight Dark".to_string(),
+            tahucchi_dir: detect_tahucchi_dir()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "../Tahucchi".to_string()),
+            daily_token_budget: 500_000,
+        }
+    }
+}
+
+pub fn detect_tahucchi_dir() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("../Tahucchi"));
+        candidates.push(cwd.join("Tahucchi"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent().map(Path::to_path_buf);
+        for _ in 0..5 {
+            if let Some(d) = dir {
+                candidates.push(d.join("../Tahucchi"));
+                candidates.push(d.join("Tahucchi"));
+                dir = d.parent().map(Path::to_path_buf);
+            }
+        }
+    }
+    for cand in candidates {
+        if cand.join("bot.py").is_file() {
+            if let Ok(canon) = fs::canonicalize(&cand) {
+                return Some(canon);
+            }
+            return Some(cand);
+        }
+    }
+    None
+}
+
+impl AppConfig {
+    pub fn config_file_path() -> PathBuf {
+        if let Ok(cwd) = std::env::current_dir() {
+            if cwd.join("Cargo.toml").is_file() {
+                return cwd.join("dashboard_config.json");
+            }
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(parent) = exe.parent() {
+                return parent.join("dashboard_config.json");
+            }
+        }
+        PathBuf::from("dashboard_config.json")
+    }
+
+    pub fn load() -> Self {
+        let path = Self::config_file_path();
+        if let Ok(raw) = fs::read_to_string(&path) {
+            if let Ok(mut cfg) = serde_json::from_str::<Self>(&raw) {
+                if !Path::new(&cfg.tahucchi_dir).join("bot.py").is_file() {
+                    if let Some(found) = detect_tahucchi_dir() {
+                        cfg.tahucchi_dir = found.to_string_lossy().to_string();
+                    }
+                }
+                return cfg;
+            }
+        }
+        Self::default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::config_file_path();
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        fs::write(path, json).map_err(|e| e.to_string())
+    }
+
+    pub fn env_path(&self) -> PathBuf {
+        Path::new(&self.tahucchi_dir).join(".env")
+    }
+
+    pub fn sqlite_path(&self) -> PathBuf {
+        Path::new(&self.tahucchi_dir).join("tahucchi_memory.db")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum EnvLine {
+    Raw(String),
+    Entry(EnvEntry),
+}
+
+#[derive(Clone, Debug)]
+pub struct EnvEntry {
+    pub key: String,
+    pub value: String,
+    pub is_secret: bool,
+}
+
+pub fn is_secret_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper.contains("KEY")
+        || upper.contains("TOKEN")
+        || upper.contains("SECRET")
+        || upper.contains("PASSWORD")
+        || upper == "DATABASE_URL"
+}
+
+pub fn load_env_file(path: &Path) -> Result<Vec<EnvLine>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut lines = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            lines.push(EnvLine::Raw(line.to_string()));
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim().to_string();
+            let mut val = v.trim().to_string();
+            if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
+                || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
+            {
+                val = val[1..val.len() - 1].to_string();
+            }
+            let secret = is_secret_key(&key);
+            lines.push(EnvLine::Entry(EnvEntry {
+                key,
+                value: val,
+                is_secret: secret,
+            }));
+        } else {
+            lines.push(EnvLine::Raw(line.to_string()));
+        }
+    }
+    Ok(lines)
+}
+
+pub fn save_env_file(path: &Path, lines: &[EnvLine]) -> Result<(), String> {
+    let mut out = String::new();
+    for line in lines {
+        match line {
+            EnvLine::Raw(raw) => {
+                out.push_str(raw);
+                out.push('\n');
+            }
+            EnvLine::Entry(entry) => {
+                let needs_quotes = entry.value.contains(' ') || entry.value.contains('#');
+                if needs_quotes {
+                    out.push_str(&format!("{}=\"{}\"\n", entry.key, entry.value));
+                } else {
+                    out.push_str(&format!("{}={}\n", entry.key, entry.value));
+                }
+            }
+        }
+    }
+    let tmp = path.with_extension("env.tmp");
+    fs::write(&tmp, out).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+pub fn find_env_value(lines: &[EnvLine], key: &str) -> Option<String> {
+    for line in lines {
+        if let EnvLine::Entry(entry) = line {
+            if entry.key == key && !entry.value.trim().is_empty() {
+                return Some(entry.value.trim().to_string());
+            }
+        }
+    }
+    None
+}
