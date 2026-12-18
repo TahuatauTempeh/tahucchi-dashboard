@@ -16,7 +16,12 @@ use crate::ui::components::{
 use crate::ui::effects::UiEffects;
 use crate::ui::format::truncate_chars;
 use crate::ui::theme::by_name;
-use eframe::egui::{self, Align, FontId, Frame, Layout, Margin, RichText, Stroke};
+use eframe::egui::{
+    self, Align, ColorImage, FontId, Frame, Layout, Margin, RichText, Stroke, TextureOptions, Vec2,
+};
+use image::ImageFormat;
+
+const TAHU_LOGO_PNG: &[u8] = include_bytes!("../../assets/logo.png");
 
 // --- ROOT UI RENDERER ---
 pub fn render(
@@ -31,10 +36,25 @@ pub fn render(
     palette.apply_visuals(ctx);
     effects.update(ctx, state.active_route);
 
+    // Lazily upload the embedded Tahu logo texture once
+    if state.logo_texture.is_none() {
+        if let Ok(img) = image::load_from_memory_with_format(TAHU_LOGO_PNG, ImageFormat::Png) {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let color_img =
+                ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+            state.logo_texture = Some(ctx.load_texture(
+                "tahu_brand_logo",
+                color_img,
+                TextureOptions::LINEAR,
+            ));
+        }
+    }
+
     let mut messages = Vec::new();
 
     // --- 1. TOP PEBBLE HEADER ---
-    // Brand on left | Segmented nav centered | Refresh, Help (?), Settings (gear) on right
+    // Brand logo + "Tahu" left | Segmented nav centered | Refresh, Help (?), Settings (gear) right
     egui::TopBottomPanel::top("pebble_top_header")
         .frame(
             Frame::new()
@@ -44,9 +64,12 @@ pub fn render(
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
+                if let Some(logo) = &state.logo_texture {
+                    ui.add(egui::Image::from_texture((logo.id(), Vec2::splat(26.0))));
+                }
                 ui.label(
-                    RichText::new("Tahucchi")
-                        .font(FontId::proportional(16.5))
+                    RichText::new("Tahu")
+                        .font(FontId::proportional(17.5))
                         .strong()
                         .color(palette.header_text),
                 );
@@ -144,6 +167,12 @@ pub fn render(
                 .inner_margin(Margin::symmetric(14, 6)),
         )
         .show(ctx, |ui| {
+            let active_folder = music
+                .music_dir
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "assets/music/".to_string());
+
             if !state.music_drawer_open {
                 ui.horizontal(|ui| {
                     if secondary_pill_btn(ui, palette, "[^] Music", true).clicked() {
@@ -152,7 +181,7 @@ pub fn render(
                     let summary = if music.playing {
                         format!("Playing: {}", music.current_track_name())
                     } else if music.tracks.is_empty() {
-                        "Music folder ready (assets/music/)".to_string()
+                        "Music bar ready (click [^] Music to choose a folder)".to_string()
                     } else {
                         format!("{} track(s) ready", music.tracks.len())
                     };
@@ -186,10 +215,11 @@ pub fn render(
                     }
 
                     ui.label(
-                        RichText::new(truncate_chars(&music.current_track_name(), 28))
+                        RichText::new(truncate_chars(&music.current_track_name(), 26))
                             .font(FontId::proportional(12.0))
                             .color(palette.text_primary),
-                    );
+                    )
+                    .on_hover_text(&active_folder);
 
                     ui.label(
                         RichText::new("Vol")
@@ -204,6 +234,17 @@ pub fn render(
                         messages.push(AppMessage::MusicSetVolume(vol));
                     }
 
+                    if secondary_pill_btn(ui, palette, "Folder...", true)
+                        .on_hover_text(format!("Current: {active_folder}"))
+                        .clicked()
+                    {
+                        messages.push(AppMessage::PickMusicFolder);
+                    }
+                    if !state.config.music_dir_override.is_empty()
+                        && secondary_pill_btn(ui, palette, "Reset", true).clicked()
+                    {
+                        messages.push(AppMessage::ResetMusicFolder);
+                    }
                     if secondary_pill_btn(ui, palette, "Rescan", true).clicked() {
                         messages.push(AppMessage::MusicRescan);
                     }
@@ -219,6 +260,9 @@ pub fn render(
                 .inner_margin(Margin::same(16)),
         )
         .show(ctx, |ui| {
+            // Paint soft drifting background shapes behind the workspace cards
+            effects.paint_decorative_shapes(ui, palette);
+
             // Apply subtle vertical slide transition when switching routes
             let slide = effects.route_slide_offset();
             if slide > 0.1 {
@@ -260,14 +304,14 @@ fn render_page_help_modal(
                 "Top cards show live mood, today's API token count, total saved messages, and tracked users.",
                 "Switch between 'Cloud / DB Activity' (live saved chats) and 'Local Console' (stdout logs when running locally).",
                 "Click 'Forgive' on an active grudge to clear silent-treatment mode.",
-                "The bottom-right companion widget shows your dancing GIF/PNG or a rotating 3D object.",
+                "The bottom-right widget shows the dancing character GIF (or rotating 3D cube in Settings).",
             ],
         ),
         Route::Customize => (
             "Customize Help",
             "Tune Tahucchi's mood and non-secret bot behavior.",
             &[
-                "Live Mood updates `bot_state` immediately across both Wispbyte and Mac.",
+                "Live Mood lets you pick from illustrated mood cards and syncs across Wispbyte and Mac.",
                 "AI & Models configures BRAIN_MODE (cloud/local) and your Groq / OpenRouter models.",
                 "Voice & Integrations toggles Discord voice messages, VC listening, Minecraft bridge, and Ollama fallback.",
             ],
@@ -294,8 +338,8 @@ fn render_page_help_modal(
             "Settings Help",
             "App preferences, theme palettes, dancing widget, updates, and secrets.",
             &[
-                "Appearance & Theme lets you choose from 12 palettes including Minecraft.",
-                "Mascot / Dancing Widget lets you upload a dancing GIF/PNG, resize it, auto-remove backgrounds, and pixelate it.",
+                "Appearance & Theme lets you choose from 12 palettes including Tahu Cream and Minecraft.",
+                "Mascot / Dancing Widget lets you upload your own GIF/PNG, resize it, auto-remove backgrounds, pixelate, or switch to a rotating cube.",
                 "About & Updates checks GitHub Releases; Report Error opens a pre-filled bug report without secrets.",
             ],
         ),
@@ -304,8 +348,8 @@ fn render_page_help_modal(
     egui::Window::new(title)
         .collapsible(false)
         .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .fixed_size(egui::Vec2::new(430.0, 260.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .fixed_size(Vec2::new(430.0, 260.0))
         .show(ctx, |ui| {
             ui.add(
                 egui::Label::new(

@@ -1,21 +1,21 @@
 # Project Guide: Tahucchi Dashboard (Pure Rust)
 
-Pure Rust (`eframe` / `egui`) native desktop control dashboard for **Tahucchi Bot**, built on a layered **MVU (Model–View–Update) + Repository Pattern** architecture with tactile Pebble controls, 12 color themes (including `Minecraft`), GitHub release update checking, and direct GitHub bug reporting.
+Pure Rust (`eframe` / `egui`) native desktop control dashboard (**Tahu**) for **Tahucchi Bot**, built on a layered **MVU (Model–View–Update) + Repository Pattern** architecture with `Tahu Cream` logo palette as default, tactile Pebble controls, 12 color themes (including `Minecraft`), GitHub release update checking, and direct GitHub bug reporting.
 
 ## Structure
-- `src/main.rs` — thin `eframe::run_native` entrypoint (`1140×740`)
+- `src/main.rs` — thin `eframe::run_native` entrypoint (`Tahu`, `1140×740`)
 - `src/domain/` — `models.rs` pure domain data types (`ChatRow`, `UserProfile`, `DiscordUserMeta`, `DiscordGuild`, `McWorld`, `ModelUsage`, `UsagePoint`, `DbSnapshot`, `LogLine`)
 - `src/services/` — infrastructure & repositories:
   - `db_repository.rs` (`trait BotRepository`, `PostgresRepository`, `SqliteRepository`, `DbWorker` with cached Discord guilds, channels, user/avatar enrichment, and 90-day `usage_history`)
   - `discord_api.rs` (`fetch_bot_guilds`, `resolve_channel_info`, `resolve_user_profile` + PNG icon/avatar decoding via `image` over TLS using `DISCORD_TOKEN`)
   - `github_service.rs` (`APP_VERSION`, `check_latest_release` against GitHub Releases API, `build_bug_report_url` for GitHub Issues, `open_in_browser`)
-  - `music_service.rs` (`MusicPlayer` scanning `assets/music/` and playing background tracks via OS audio player)
-  - `mascot_service.rs` (`load_mascot_frames`, pure-Rust GIF87a/89a LZW decoder, corner chroma-key background removal, nearest-neighbor pixelation, native file chooser)
-  - `config_service.rs` (`AppConfig` incl. `refresh_interval_secs`, `default_tab`, `fetch_discord_meta`, mascot & music settings, `EnvLine`, `.env` parser/writer/upserter with secret masking)
+  - `music_service.rs` (`MusicPlayer` scanning custom user folders or bundled `assets/music/` and playing background tracks via OS audio player)
+  - `mascot_service.rs` (`load_default_mascot_frames` bundled transparent dancing GIF, `load_mascot_frames`, pure-Rust GIF87a/89a LZW decoder, corner chroma-key background removal, nearest-neighbor pixelation, native file chooser)
+  - `config_service.rs` (`AppConfig` defaulting to `Tahu Cream`, incl. `refresh_interval_secs`, `default_tab`, `fetch_discord_meta`, mascot & music folder settings, `EnvLine`, `.env` parser/writer/upserter with secret masking)
   - `process_service.rs` (`BotRunner` local `bot.py` runner & log ring buffer)
-- `src/app/` — MVU core (`state.rs` with 4 main tabs `Overview | Customize | Servers | Usage` + `Route::Settings`, `CustomizeSection`, `ServerSubView`, `UsageRange`, `UpdateState`, Help/Music/Mascot state, avatar/guild icon texture caches, `message.rs`, `update.rs`, `mod.rs`)
-- `src/ui/` — Pebble UI layer (`fonts.rs` Monocraft loader with system CJK fallback `SystemCJK`, `theme.rs` 12 palettes incl. `Minecraft` & `selectable_labels = false`, `effects.rs` click sparks + route slide + refresh/settings pulse, `components.rs` tactile hover/press pills, 4-tab `segmented_nav`, `help_icon_btn`, `gear_icon_btn`, `format.rs`, `mod.rs` collapsible bottom music drawer + per-page Help modal, `views/{overview,customize,servers,history,profiles,usage,settings}.rs` incl. bottom-right dancing mascot / rotating 3D cube, customizable Usage chart, swatch theme picker, About/Updates, and Bug Reporter)
-- `assets/music/` — background music drop folder (audio tracks added before shipping)
+- `src/app/` — MVU core (`state.rs` with 4 main tabs `Overview | Customize | Servers | Usage` + `Route::Settings`, `CustomizeSection`, `ServerSubView`, `UsageRange`, `UpdateState`, Help/Music/Mascot state, logo/avatar/guild icon texture caches, `message.rs`, `update.rs`, `mod.rs`)
+- `src/ui/` — Pebble UI layer (`fonts.rs` Monocraft loader with system CJK fallback `SystemCJK`, `theme.rs` 12 palettes incl. default `Tahu Cream` & `Minecraft` + `selectable_labels = false`, `effects.rs` click sparks + drifting background shapes + route slide + refresh/settings pulse, `components.rs` tactile hover/press pills, 4-tab `segmented_nav`, `help_icon_btn`, `gear_icon_btn`, `format.rs`, `mod.rs` Tahu logo header + collapsible bottom music drawer + per-page Help modal, `views/{overview,customize,servers,history,profiles,usage,settings}.rs` incl. bottom-right default dancing character / 3D cube toggle, illustrated mood cards, customizable Usage chart, swatch theme picker, About/Updates, and Bug Reporter)
+- `assets/logo.png`, `assets/mascot/default_dance.gif`, & `assets/music/` — embedded Tahu brand logo, bundled transparent dancing character GIF, and music folder (plus custom user folder picker)
 - `.github/pull_request_template.md` — mandatory PR summary (`what changes:`) and verification checkboxes (`tests:`)
 - `.github/workflows/ci.yml` — runs `pr-template-check` on PRs and `cargo test --locked` on `ubuntu-latest`
 - `.github/workflows/release.yml` — runs `cargo test --locked` + builds `macOS-arm64`, `Windows-x64`, and `Linux-x64` GitHub Releases on user-pushed `v*` tags or `workflow_dispatch`

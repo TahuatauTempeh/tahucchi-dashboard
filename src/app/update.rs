@@ -7,8 +7,10 @@ use crate::services::db_repository::{DbCommand, DbWorker};
 use crate::services::github_service::{
     build_bug_report_url, check_latest_release, open_in_browser, ReleaseInfo, APP_VERSION,
 };
-use crate::services::mascot_service::{load_mascot_frames, pick_mascot_file_dialog};
-use crate::services::music_service::MusicPlayer;
+use crate::services::mascot_service::{
+    load_default_mascot_frames, load_mascot_frames, pick_mascot_file_dialog,
+};
+use crate::services::music_service::{pick_music_folder_dialog, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui::effects::UiEffects;
 use std::path::Path;
@@ -61,23 +63,50 @@ pub fn handle_message(
             music.rescan();
             state.set_status(
                 true,
-                format!("Found {} audio track(s) in assets/music/.", music.tracks.len()),
+                format!("Found {} audio track(s).", music.tracks.len()),
             );
+        }
+        AppMessage::PickMusicFolder => {
+            if let Some(dir) = pick_music_folder_dialog() {
+                state.config.music_dir_override = dir.clone();
+                let _ = state.config.save();
+                music.set_custom_dir(dir);
+                state.set_status(
+                    true,
+                    format!("Music folder updated ({} track(s) found).", music.tracks.len()),
+                );
+            }
+        }
+        AppMessage::ResetMusicFolder => {
+            state.config.music_dir_override.clear();
+            let _ = state.config.save();
+            music.set_custom_dir(String::new());
+            state.set_status(true, "Reset music folder back to bundled assets/music/.");
         }
         AppMessage::PickMascotFile => {
             if let Some(path) = pick_mascot_file_dialog() {
                 state.config.mascot_path = path;
+                state.config.mascot_use_cube = false;
                 let _ = state.config.save();
                 reload_mascot_frames(state);
             }
         }
         AppMessage::SetMascotPath(path) => {
             state.config.mascot_path = path.trim().to_string();
+            if !state.config.mascot_path.is_empty() {
+                state.config.mascot_use_cube = false;
+            }
             let _ = state.config.save();
             reload_mascot_frames(state);
         }
         AppMessage::ClearMascot => {
             state.config.mascot_path.clear();
+            state.config.mascot_use_cube = false;
+            let _ = state.config.save();
+            reload_mascot_frames(state);
+        }
+        AppMessage::ToggleMascotCube(use_cube) => {
+            state.config.mascot_use_cube = use_cube;
             let _ = state.config.save();
             reload_mascot_frames(state);
         }
@@ -292,23 +321,29 @@ pub fn handle_message(
     }
 }
 
-// Re-decodes the mascot GIF/PNG whenever the file or visual toggles change
+// Re-decodes either the default dancing GIF, user's custom GIF/PNG, or clears for 3D cube
 pub fn reload_mascot_frames(state: &mut AppState) {
     state.mascot_frames.clear();
     state.mascot_textures.clear();
     state.mascot_frame_idx = 0;
     state.mascot_error = None;
 
-    let path = state.config.mascot_path.trim();
-    if path.is_empty() {
+    if state.config.mascot_use_cube {
         return;
     }
 
-    match load_mascot_frames(
-        Path::new(path),
-        state.config.mascot_remove_bg,
-        state.config.mascot_pixelated,
-    ) {
+    let path = state.config.mascot_path.trim();
+    let res = if path.is_empty() {
+        load_default_mascot_frames(state.config.mascot_pixelated)
+    } else {
+        load_mascot_frames(
+            Path::new(path),
+            state.config.mascot_remove_bg,
+            state.config.mascot_pixelated,
+        )
+    };
+
+    match res {
         Ok(frames) => {
             state.mascot_frames = frames;
             state.mascot_last_frame_at = Instant::now();

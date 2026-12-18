@@ -12,7 +12,7 @@ pub fn is_audio_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-// Finds the assets/music folder whether running from cargo or a packaged app
+// Finds the bundled assets/music folder whether running from cargo or a packaged app
 pub fn find_music_dir() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
@@ -45,9 +45,60 @@ pub fn scan_music_dir(dir: &Path) -> Vec<PathBuf> {
     tracks
 }
 
+// Opens a native folder picker so users can choose their own music library directory
+pub fn pick_music_folder_dialog() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("osascript")
+            .args([
+                "-e",
+                r#"POSIX path of (choose folder with prompt "Select your background music folder")"#,
+            ])
+            .output()
+            .ok()?;
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = r#"Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if($f.ShowDialog() -eq 'OK'){ $f.SelectedPath }"#;
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .output()
+            .ok()?;
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+        None
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let out = Command::new("zenity")
+            .args(["--file-selection", "--directory"])
+            .output()
+            .ok()?;
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+        None
+    }
+}
+
 // --- BACKGROUND MUSIC PLAYER ---
 // Plays tracks cleanly in the background using the OS native audio runner
 pub struct MusicPlayer {
+    pub custom_dir: String,
     pub music_dir: Option<PathBuf>,
     pub tracks: Vec<PathBuf>,
     pub current_index: usize,
@@ -57,29 +108,38 @@ pub struct MusicPlayer {
 }
 
 impl MusicPlayer {
-    pub fn new(volume: f32) -> Self {
-        let music_dir = find_music_dir();
-        let tracks = music_dir
-            .as_deref()
-            .map(scan_music_dir)
-            .unwrap_or_default();
-        Self {
-            music_dir,
-            tracks,
+    pub fn new(volume: f32, custom_dir: String) -> Self {
+        let mut player = Self {
+            custom_dir,
+            music_dir: None,
+            tracks: Vec::new(),
             current_index: 0,
             playing: false,
             volume: volume.clamp(0.0, 1.0),
             child: None,
-        }
+        };
+        player.rescan();
+        player
+    }
+
+    pub fn set_custom_dir(&mut self, dir: String) {
+        self.stop();
+        self.custom_dir = dir;
+        self.rescan();
     }
 
     pub fn rescan(&mut self) {
-        self.music_dir = find_music_dir();
-        self.tracks = self
-            .music_dir
+        let custom = self.custom_dir.trim();
+        let active_dir = if !custom.is_empty() && Path::new(custom).is_dir() {
+            Some(PathBuf::from(custom))
+        } else {
+            find_music_dir()
+        };
+        self.tracks = active_dir
             .as_deref()
             .map(scan_music_dir)
             .unwrap_or_default();
+        self.music_dir = active_dir;
         if self.current_index >= self.tracks.len() {
             self.current_index = 0;
         }
@@ -91,7 +151,7 @@ impl MusicPlayer {
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
             .map(ToOwned::to_owned)
-            .unwrap_or_else(|| "No tracks in assets/music/".to_string())
+            .unwrap_or_else(|| "No audio files in selected folder".to_string())
     }
 
     pub fn toggle_play(&mut self) {

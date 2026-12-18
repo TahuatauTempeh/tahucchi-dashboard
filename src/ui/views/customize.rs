@@ -4,8 +4,8 @@ use crate::services::config_service::find_env_value;
 use crate::ui::components::{badge_pill, primary_pill_btn, secondary_pill_btn};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea,
-    Stroke, TextEdit, Ui, Vec2,
+    self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, Pos2, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
 
 const MOODS: &[&str] = &["chill", "sleepy", "playful", "annoyed", "sad", "warm"];
@@ -149,16 +149,183 @@ fn render_mood_section(
     ui.horizontal_wrapped(|ui| {
         for mood in MOODS {
             let active = state.snapshot.mood.eq_ignore_ascii_case(mood);
-            let resp = if active {
-                primary_pill_btn(ui, theme, mood, state.snapshot.connected)
-            } else {
-                secondary_pill_btn(ui, theme, mood, state.snapshot.connected)
-            };
-            if resp.clicked() {
+            if draw_mood_card(ui, theme, mood, active, state.snapshot.connected) {
                 messages.push(AppMessage::SetMood((*mood).to_string()));
             }
         }
     });
+}
+
+// --- ILLUSTRATED MOOD CARDS ---
+// Draws a custom vector face & mood badge for each of Tahucchi's 6 moods
+fn draw_mood_card(
+    ui: &mut Ui,
+    theme: &ThemePalette,
+    mood: &str,
+    active: bool,
+    enabled: bool,
+) -> bool {
+    let desired = Vec2::new(134.0, 108.0);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(desired, sense);
+
+    if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            resp.id.with(("mood_card", mood)),
+            enabled && resp.hovered(),
+            0.12,
+        );
+        let fill = if active {
+            theme.select_bg
+        } else if hover_t > 0.01 {
+            theme.btn_sec_hover
+        } else {
+            theme.bg_subtle
+        };
+        let border = if active {
+            Stroke::new(1.8_f32, theme.accent)
+        } else {
+            Stroke::new(1.0_f32, theme.border)
+        };
+        let draw_rect = if enabled && resp.is_pointer_button_down_on() {
+            rect.translate(Vec2::new(0.0, 1.0))
+        } else {
+            rect
+        };
+        ui.painter()
+            .rect_filled(draw_rect, CornerRadius::same(12), fill);
+        ui.painter()
+            .rect_stroke(draw_rect, CornerRadius::same(12), border, StrokeKind::Inside);
+
+        let face_c = Pos2::new(draw_rect.center().x, draw_rect.top() + 42.0);
+        let accent = match mood {
+            "chill" => theme.success,
+            "sleepy" => theme.accent,
+            "playful" => theme.warning,
+            "annoyed" => theme.danger,
+            "sad" => Color32::from_rgb(0x4C, 0x8B, 0xF5),
+            _ => Color32::from_rgb(0xE0, 0x5D, 0x6F), // warm
+        };
+        let ink = if enabled {
+            theme.text_primary
+        } else {
+            theme.text_secondary
+        };
+
+        // Soft circular face base + expressive eyes/mouth per mood
+        ui.painter()
+            .circle_filled(face_c, 22.0, accent.gamma_multiply(0.20));
+        ui.painter()
+            .circle_stroke(face_c, 22.0, Stroke::new(1.6_f32, accent));
+
+        match mood {
+            "chill" => {
+                // Relaxed half-lidded eyes + gentle smile
+                ui.painter().line_segment(
+                    [Pos2::new(face_c.x - 10.0, face_c.y - 4.0), Pos2::new(face_c.x - 4.0, face_c.y - 4.0)],
+                    Stroke::new(2.0_f32, ink),
+                );
+                ui.painter().line_segment(
+                    [Pos2::new(face_c.x + 4.0, face_c.y - 4.0), Pos2::new(face_c.x + 10.0, face_c.y - 4.0)],
+                    Stroke::new(2.0_f32, ink),
+                );
+                paint_arc(ui.painter(), Pos2::new(face_c.x, face_c.y + 4.0), 7.0, 0.2, 2.9, Stroke::new(1.8_f32, ink));
+            }
+            "sleepy" => {
+                // Closed drowsy arcs + floating "z"
+                paint_arc(ui.painter(), Pos2::new(face_c.x - 7.0, face_c.y - 3.0), 4.0, 0.2, 2.9, Stroke::new(1.8_f32, ink));
+                paint_arc(ui.painter(), Pos2::new(face_c.x + 7.0, face_c.y - 3.0), 4.0, 0.2, 2.9, Stroke::new(1.8_f32, ink));
+                ui.painter().circle_stroke(Pos2::new(face_c.x, face_c.y + 8.0), 2.8, Stroke::new(1.6_f32, ink));
+                ui.painter().text(
+                    Pos2::new(face_c.x + 21.0, face_c.y - 16.0),
+                    egui::Align2::CENTER_CENTER,
+                    "zZ",
+                    FontId::proportional(11.0),
+                    accent,
+                );
+            }
+            "playful" => {
+                // One wink eye, one bright eye, big grin + sparkle star
+                ui.painter().line_segment(
+                    [Pos2::new(face_c.x - 10.0, face_c.y - 4.0), Pos2::new(face_c.x - 4.0, face_c.y - 6.0)],
+                    Stroke::new(2.0_f32, ink),
+                );
+                ui.painter().circle_filled(Pos2::new(face_c.x + 7.0, face_c.y - 5.0), 2.4, ink);
+                paint_arc(ui.painter(), Pos2::new(face_c.x, face_c.y + 2.0), 9.0, 0.15, 3.0, Stroke::new(2.0_f32, ink));
+                ui.painter().circle_filled(Pos2::new(face_c.x + 22.0, face_c.y - 15.0), 2.8, accent);
+            }
+            "annoyed" => {
+                // Angled brows + flat line mouth + anger vein mark
+                ui.painter().line_segment(
+                    [Pos2::new(face_c.x - 11.0, face_c.y - 9.0), Pos2::new(face_c.x - 4.0, face_c.y - 5.0)],
+                    Stroke::new(2.0_f32, ink),
+                );
+                ui.painter().line_segment(
+                    [Pos2::new(face_c.x + 11.0, face_c.y - 9.0), Pos2::new(face_c.x + 4.0, face_c.y - 5.0)],
+                    Stroke::new(2.0_f32, ink),
+                );
+                ui.painter().circle_filled(Pos2::new(face_c.x - 7.0, face_c.y - 2.0), 2.0, ink);
+                ui.painter().circle_filled(Pos2::new(face_c.x + 7.0, face_c.y - 2.0), 2.0, ink);
+                ui.painter().line_segment(
+                    [Pos2::new(face_c.x - 6.0, face_c.y + 8.0), Pos2::new(face_c.x + 6.0, face_c.y + 8.0)],
+                    Stroke::new(1.8_f32, ink),
+                );
+                ui.painter().text(
+                    Pos2::new(face_c.x + 21.0, face_c.y - 16.0),
+                    egui::Align2::CENTER_CENTER,
+                    "#",
+                    FontId::proportional(13.0),
+                    accent,
+                );
+            }
+            "sad" => {
+                // Droopy eyes + upturned sad curve + blue tear drop
+                ui.painter().circle_filled(Pos2::new(face_c.x - 7.0, face_c.y - 4.0), 2.2, ink);
+                ui.painter().circle_filled(Pos2::new(face_c.x + 7.0, face_c.y - 4.0), 2.2, ink);
+                ui.painter().circle_filled(Pos2::new(face_c.x + 9.0, face_c.y + 3.0), 2.4, accent);
+                paint_arc(ui.painter(), Pos2::new(face_c.x, face_c.y + 13.0), 7.0, 3.4, 6.0, Stroke::new(1.8_f32, ink));
+            }
+            _ => {
+                // Warm happy curved eyes + rosy cheeks + gentle smile
+                paint_arc(ui.painter(), Pos2::new(face_c.x - 7.0, face_c.y - 2.0), 4.0, 3.3, 6.1, Stroke::new(2.0_f32, ink));
+                paint_arc(ui.painter(), Pos2::new(face_c.x + 7.0, face_c.y - 2.0), 4.0, 3.3, 6.1, Stroke::new(2.0_f32, ink));
+                ui.painter().circle_filled(Pos2::new(face_c.x - 12.0, face_c.y + 3.0), 3.2, accent.gamma_multiply(0.45));
+                ui.painter().circle_filled(Pos2::new(face_c.x + 12.0, face_c.y + 3.0), 3.2, accent.gamma_multiply(0.45));
+                paint_arc(ui.painter(), Pos2::new(face_c.x, face_c.y + 3.0), 7.0, 0.2, 2.9, Stroke::new(1.8_f32, ink));
+            }
+        }
+
+        // Mood name below the illustration
+        let caption = format!("{mood}{}", if active { " *" } else { "" });
+        ui.painter().text(
+            Pos2::new(draw_rect.center().x, draw_rect.bottom() - 20.0),
+            egui::Align2::CENTER_CENTER,
+            caption,
+            FontId::proportional(13.0),
+            if active { theme.accent } else { ink },
+        );
+    }
+
+    enabled && resp.clicked()
+}
+
+fn paint_arc(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    start_rad: f32,
+    end_rad: f32,
+    stroke: Stroke,
+) {
+    let steps = 10;
+    let pts: Vec<Pos2> = (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32;
+            let a = start_rad + (end_rad - start_rad) * t;
+            Pos2::new(center.x + a.cos() * radius, center.y + a.sin() * radius)
+        })
+        .collect();
+    painter.add(egui::Shape::line(pts, stroke));
 }
 
 fn render_models_section(

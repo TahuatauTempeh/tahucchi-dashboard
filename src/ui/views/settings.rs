@@ -76,8 +76,10 @@ pub fn render(
             ui.add_space(8.0);
 
             // --- 2. MASCOT / DANCING WIDGET ---
-            let mascot_hint = if state.config.mascot_path.trim().is_empty() {
-                "Rotating 3D Cube (Default)".to_string()
+            let mascot_hint = if state.config.mascot_use_cube {
+                "Rotating 3D Cube".to_string()
+            } else if state.config.mascot_path.trim().is_empty() {
+                "Default Dancing Character".to_string()
             } else {
                 truncate_chars(&state.config.mascot_path, 28)
             };
@@ -97,8 +99,8 @@ pub fn render(
                         if secondary_pill_btn(
                             ui,
                             theme,
-                            "Reset to Rotating Object",
-                            !state.config.mascot_path.is_empty(),
+                            "Use Default Dancer",
+                            !state.config.mascot_path.is_empty() || state.config.mascot_use_cube,
                         )
                         .clicked()
                         {
@@ -107,13 +109,25 @@ pub fn render(
                     });
 
                     ui.add_space(6.0);
+                    let mut use_cube = state.config.mascot_use_cube;
+                    if ui
+                        .checkbox(
+                            &mut use_cube,
+                            "Use Rotating 3D Cube instead of dancing character",
+                        )
+                        .changed()
+                    {
+                        messages.push(AppMessage::ToggleMascotCube(use_cube));
+                    }
+
+                    ui.add_space(4.0);
                     let mut path_buf = state.config.mascot_path.clone();
                     ui.horizontal(|ui| {
-                        ui.label("Image/GIF Path:");
+                        ui.label("Custom GIF/PNG Path:");
                         if ui
                             .add(
                                 TextEdit::singleline(&mut path_buf)
-                                    .hint_text("Drop or browse a .gif / .png file...")
+                                    .hint_text("Leave blank to use the bundled dancing character...")
                                     .desired_width((ui.available_width() - 16.0).max(160.0)),
                             )
                             .changed()

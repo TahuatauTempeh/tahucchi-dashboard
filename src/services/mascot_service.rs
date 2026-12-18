@@ -3,6 +3,8 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+const DEFAULT_DANCE_GIF: &[u8] = include_bytes!("../../assets/mascot/default_dance.gif");
+
 // --- DANCING MASCOT FRAME DATA ---
 #[derive(Clone, Debug)]
 pub struct MascotFrame {
@@ -10,6 +12,20 @@ pub struct MascotFrame {
     pub height: usize,
     pub rgba: Vec<u8>,
     pub delay_ms: u64,
+}
+
+// Decodes the bundled dancing character GIF shown by default on Overview
+pub fn load_default_mascot_frames(pixelated: bool) -> Result<Vec<MascotFrame>, String> {
+    let mut frames = decode_gif_frames(DEFAULT_DANCE_GIF)?;
+    if pixelated {
+        for frame in &mut frames {
+            let (pw, ph, prgba) = pixelate_rgba(frame.width, frame.height, &frame.rgba, 42);
+            frame.width = pw;
+            frame.height = ph;
+            frame.rgba = prgba;
+        }
+    }
+    Ok(frames)
 }
 
 // Loads a .gif (animated) or .png (static), with optional auto BG removal and pixelation
@@ -527,5 +543,8 @@ mod tests {
         assert_eq!(frames[0].width, 2);
         assert_eq!(frames[0].height, 2);
         assert_eq!(frames[0].rgba.len(), 16);
+
+        let default_frames = load_default_mascot_frames(false).unwrap();
+        assert!(default_frames.len() >= 10);
     }
 }

@@ -40,12 +40,16 @@ pub struct AppConfig {
     pub fetch_discord_meta: bool,
     #[serde(default)]
     pub mascot_path: String,
+    #[serde(default)]
+    pub mascot_use_cube: bool,
     #[serde(default = "default_mascot_size")]
     pub mascot_size: f32,
     #[serde(default)]
     pub mascot_remove_bg: bool,
     #[serde(default = "default_mascot_pixelated")]
     pub mascot_pixelated: bool,
+    #[serde(default)]
+    pub music_dir_override: String,
     #[serde(default = "default_music_volume")]
     pub music_volume: f32,
 }
@@ -53,7 +57,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            theme: "Midnight Dark".to_string(),
+            theme: "Tahu Cream".to_string(),
             tahucchi_dir: detect_tahucchi_dir()
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|| "../Tahucchi".to_string()),
@@ -62,9 +66,11 @@ impl Default for AppConfig {
             default_tab: default_tab_name(),
             fetch_discord_meta: default_fetch_discord_meta(),
             mascot_path: String::new(),
+            mascot_use_cube: false,
             mascot_size: default_mascot_size(),
             mascot_remove_bg: false,
             mascot_pixelated: default_mascot_pixelated(),
+            music_dir_override: String::new(),
             music_volume: default_music_volume(),
         }
     }
