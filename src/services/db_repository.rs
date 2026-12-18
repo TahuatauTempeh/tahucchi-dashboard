@@ -24,7 +24,10 @@ impl PostgresRepository {
     pub fn connect(raw_url: &str) -> Result<Self, String> {
         let (clean_url, use_tls) = sanitize_pg_url(raw_url);
         let client = if use_tls {
-            let tls = TlsConnector::builder().build().map_err(|e| e.to_string())?;
+            let tls = TlsConnector::builder()
+                .danger_accept_invalid_certs(true)
+                .build()
+                .map_err(|e| e.to_string())?;
             Client::connect(&clean_url, MakeTlsConnector::new(tls)).map_err(|e| e.to_string())?
         } else {
             Client::connect(&clean_url, NoTls).map_err(|e| e.to_string())?
@@ -45,14 +48,21 @@ impl BotRepository for PostgresRepository {
             ..Default::default()
         };
 
-        if let Ok(rows) = self.client.query("SELECT key, value FROM bot_state", &[]) {
+        if let Ok(rows) = self
+            .client
+            .query("SELECT key, value, updated_at FROM bot_state", &[])
+        {
             for r in rows {
                 let k: String = r.get(0);
                 let v: String = r.get(1);
+                let ts: f64 = r.get(2);
                 if k == "mood" {
                     snap.mood = v;
                 } else if k == "mood_next_shift" {
                     snap.mood_next_shift = v.parse::<f64>().unwrap_or(0.0);
+                } else if k == "bot_heartbeat" {
+                    snap.bot_host = v;
+                    snap.bot_heartbeat_at = ts;
                 }
             }
         }
@@ -203,15 +213,22 @@ impl BotRepository for SqliteRepository {
             ..Default::default()
         };
 
-        if let Ok(mut stmt) = self.conn.prepare("SELECT key, value FROM bot_state") {
-            if let Ok(rows) = stmt
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            {
+        if let Ok(mut stmt) = self.conn.prepare("SELECT key, value, updated_at FROM bot_state") {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, f64>(2)?,
+                ))
+            }) {
                 for r in rows.flatten() {
                     if r.0 == "mood" {
                         snap.mood = r.1;
                     } else if r.0 == "mood_next_shift" {
                         snap.mood_next_shift = r.1.parse::<f64>().unwrap_or(0.0);
+                    } else if r.0 == "bot_heartbeat" {
+                        snap.bot_host = r.1;
+                        snap.bot_heartbeat_at = r.2;
                     }
                 }
             }
@@ -541,7 +558,7 @@ fn sanitize_pg_url(raw: &str) -> (String, bool) {
     }
 }
 
-fn now_epoch() -> f64 {
+pub fn now_epoch() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
@@ -597,6 +614,7 @@ mod tests {
             CREATE TABLE usage_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, model TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, total_tokens INTEGER NOT NULL DEFAULT 0, status_code INTEGER NOT NULL DEFAULT 200, created_at REAL NOT NULL DEFAULT 0);
 
             INSERT INTO bot_state VALUES ('mood', 'chill', 100.0);
+            INSERT INTO bot_state VALUES ('bot_heartbeat', 'wispbyte', 999.0);
             INSERT INTO user_profiles VALUES ('1', 'friend', 'Friend', 'likes coffee', 0, 1, 'teased too hard', 5, 200.0);
             INSERT INTO usage_logs (provider, model, prompt_tokens, completion_tokens, total_tokens, status_code, created_at)
             VALUES ('groq', 'openai/gpt-oss-120b', 300, 40, 340, 200, 1000.0);
@@ -607,6 +625,8 @@ mod tests {
         let mut repo = SqliteRepository::from_connection(conn);
         let snap = repo.fetch_snapshot(500.0, 500.0).unwrap();
         assert_eq!(snap.mood, "chill");
+        assert_eq!(snap.bot_host, "wispbyte");
+        assert_eq!(snap.bot_heartbeat_at, 999.0);
         assert_eq!(snap.profiles.len(), 1);
         assert!(snap.profiles[0].is_offended);
         assert_eq!(snap.today_usage[0].total_tokens, 340);

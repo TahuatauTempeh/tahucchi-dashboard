@@ -31,6 +31,9 @@ pub fn handle_message(
             runner.stop();
             state.set_status(true, "Stopped local bot.");
         }
+        AppMessage::SetOverviewLogMode(console_mode) => {
+            state.overview_console_mode = console_mode;
+        }
         AppMessage::ClearLogs => {
             runner.clear_logs();
         }

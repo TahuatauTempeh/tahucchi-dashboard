@@ -47,6 +47,8 @@ pub struct DbSnapshot {
     pub error: Option<String>,
     pub mood: String,
     pub mood_next_shift: f64,
+    pub bot_host: String,
+    pub bot_heartbeat_at: f64,
     pub messages: Vec<ChatRow>,
     pub profiles: Vec<UserProfile>,
     pub worlds: Vec<McWorld>,

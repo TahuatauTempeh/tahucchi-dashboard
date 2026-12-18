@@ -48,6 +48,7 @@ pub struct AppState {
     pub new_trait_input: String,
 
     // Console & status feedback
+    pub overview_console_mode: bool,
     pub auto_scroll_logs: bool,
     pub status_banner: Option<(bool, String, Instant)>,
     pub last_refresh: Instant,
@@ -70,6 +71,7 @@ impl AppState {
             selected_user_id: None,
             new_trait_input: String::new(),
             auto_scroll_logs: true,
+            overview_console_mode: false,
             status_banner: None,
             last_refresh: Instant::now(),
         }

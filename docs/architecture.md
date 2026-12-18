@@ -37,6 +37,7 @@ flowchart TD
   - `update.rs` — Pure/centralized state-transition handler (`handle_message`) dispatching side effects cleanly.
   - `mod.rs` — `TahucchiDashboardApp` (`eframe::App`), polling background events, invoking `ui::render`, and feeding emitted messages to `update::handle_message`.
 - `src/ui/` *(Pure Pebble-Styled Views)*
+  - `fonts.rs` — System Monocraft font loader (keeping `egui` defaults as CJK/emoji fallback).
   - `theme.rs` — 6 Pebble color palettes (`Midnight Dark`, `Disco Soft`, `Nordic Mist`, `Warm Paper`, `Forest Sage`, `Twilight Mocha`).
   - `components.rs` — Reusable Pebble widgets (`segmented_nav`, `primary_pill_btn`, `secondary_pill_btn`, `danger_pill_btn`, `badge_pill`, `draw_kpi_card`).
   - `format.rs` — Pure formatting helpers (`format_num`, `format_ts`, `format_channel`, `truncate_chars`).

@@ -20,6 +20,7 @@ pub struct TahucchiDashboardApp {
 impl TahucchiDashboardApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = AppConfig::load();
+        ui::fonts::install_fonts(&cc.egui_ctx);
         theme::by_name(&config.theme).apply_visuals(&cc.egui_ctx);
 
         let env_lines = load_env_file(&config.env_path()).unwrap_or_default();

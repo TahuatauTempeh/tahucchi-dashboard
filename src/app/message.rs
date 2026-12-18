@@ -7,6 +7,7 @@ pub enum AppMessage {
     RefreshData,
     StartBot,
     StopBot,
+    SetOverviewLogMode(bool),
     ClearLogs,
     SetMood(String),
     ApplyAppSettings,

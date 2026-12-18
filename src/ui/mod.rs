@@ -1,17 +1,19 @@
 pub mod components;
+pub mod fonts;
 pub mod format;
 pub mod theme;
 pub mod views;
 
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, Route};
+use crate::services::db_repository::now_epoch;
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
     badge_pill, danger_pill_btn, primary_pill_btn, secondary_pill_btn, segmented_nav,
 };
 use crate::ui::format::truncate_chars;
 use crate::ui::theme::{by_name, THEMES};
-use eframe::egui::{self, Align, FontId, Frame, Layout, Margin, RichText, Stroke};
+use eframe::egui::{self, Align, Direction, FontId, Frame, Layout, Margin, RichText, Stroke};
 
 pub fn render(
     ctx: &egui::Context,
@@ -24,7 +26,7 @@ pub fn render(
 
     let mut messages = Vec::new();
 
-    // 1. Top Pebble Header
+    // 1. Top Pebble Header (Brand left | Centered segmented nav | Theme + Refresh right)
     egui::TopBottomPanel::top("pebble_top_header")
         .frame(
             Frame::new()
@@ -36,7 +38,7 @@ pub fn render(
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Tahucchi")
-                        .font(FontId::proportional(17.0))
+                        .font(FontId::proportional(16.5))
                         .strong()
                         .color(palette.header_text),
                 );
@@ -48,18 +50,17 @@ pub fn render(
                     palette.accent,
                 );
 
-                ui.add_space(16.0);
-                if let Some(next_idx) =
-                    segmented_nav(ui, palette, Route::LABELS, state.active_route as usize)
-                {
-                    messages.push(AppMessage::Navigate(Route::from_index(next_idx)));
-                }
-
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if secondary_pill_btn(ui, palette, "Refresh", true).clicked() {
+                        messages.push(AppMessage::RefreshData);
+                    }
+
                     let current_name = state.config.theme.clone();
                     egui::ComboBox::from_id_salt("pebble_theme_select")
-                        .selected_text(RichText::new(&current_name).color(palette.header_text))
-                        .width(138.0)
+                        .selected_text(
+                            RichText::new(&current_name).color(palette.btn_sec_fg),
+                        )
+                        .width(136.0)
                         .show_ui(ui, |ui| {
                             for candidate in THEMES {
                                 let selected = state.config.theme == candidate.name;
@@ -73,13 +74,27 @@ pub fn render(
                     ui.label(
                         RichText::new("Theme")
                             .font(FontId::proportional(12.0))
-                            .color(palette.text_secondary),
+                            .color(palette.header_text.gamma_multiply(0.8)),
+                    );
+
+                    ui.with_layout(
+                        Layout::centered_and_justified(Direction::LeftToRight),
+                        |ui| {
+                            if let Some(next_idx) = segmented_nav(
+                                ui,
+                                palette,
+                                Route::LABELS,
+                                state.active_route as usize,
+                            ) {
+                                messages.push(AppMessage::Navigate(Route::from_index(next_idx)));
+                            }
+                        },
                     );
                 });
             });
         });
 
-    // 2. Sub-header Status & Controls Strip
+    // 2. Sub-header Status & Local Runner Strip
     egui::TopBottomPanel::top("pebble_sub_header")
         .frame(
             Frame::new()
@@ -102,8 +117,26 @@ pub fn render(
                     db_color,
                 );
 
+                let hb_fresh = (now_epoch() - state.snapshot.bot_heartbeat_at) < 150.0;
+                let (bot_status_label, bot_status_color) = if is_running {
+                    ("Local Mac: Running", palette.success)
+                } else if hb_fresh && state.snapshot.bot_host == "wispbyte" {
+                    ("Wispbyte: Online", palette.success)
+                } else if hb_fresh && state.snapshot.bot_host == "local-mac" {
+                    ("Local Mac: Online", palette.success)
+                } else {
+                    ("Bot: Offline / Idle", palette.text_secondary)
+                };
+                badge_pill(
+                    ui,
+                    bot_status_label,
+                    palette.bg_card,
+                    bot_status_color,
+                    bot_status_color,
+                );
+
                 let mood_text = if state.snapshot.mood.is_empty() {
-                    "mood: unknown".to_string()
+                    "mood: —".to_string()
                 } else {
                     format!("mood: {}", state.snapshot.mood)
                 };
@@ -115,45 +148,23 @@ pub fn render(
                     palette.border,
                 );
 
-                if is_running {
-                    badge_pill(
-                        ui,
-                        "Bot: Running",
-                        palette.bg_card,
-                        palette.success,
-                        palette.success,
-                    );
-                } else {
-                    badge_pill(
-                        ui,
-                        "Bot: Stopped",
-                        palette.bg_card,
-                        palette.text_secondary,
-                        palette.border,
-                    );
-                }
-
                 if let Some((ok, msg, _)) = &state.status_banner {
                     let color = if *ok { palette.success } else { palette.danger };
                     ui.label(RichText::new(msg).color(color).strong());
                 } else if let Some(err) = &state.snapshot.error {
                     ui.label(
-                        RichText::new(format!("DB notice: {}", truncate_chars(err, 70)))
+                        RichText::new(format!("DB notice: {}", truncate_chars(err, 64)))
                             .color(palette.warning),
                     );
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if is_running {
-                        if danger_pill_btn(ui, palette, "Stop Bot", true).clicked() {
+                        if danger_pill_btn(ui, palette, "Stop Local Bot", true).clicked() {
                             messages.push(AppMessage::StopBot);
                         }
-                    } else if primary_pill_btn(ui, palette, "Start Bot", true).clicked() {
+                    } else if primary_pill_btn(ui, palette, "Start Local Bot", true).clicked() {
                         messages.push(AppMessage::StartBot);
-                    }
-
-                    if secondary_pill_btn(ui, palette, "Refresh", true).clicked() {
-                        messages.push(AppMessage::RefreshData);
                     }
                 });
             });
