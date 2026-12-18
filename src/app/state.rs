@@ -81,6 +81,14 @@ pub enum UpdateState {
     Failed(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OverviewPopup {
+    CloudLogs,
+    LocalConsole,
+    Grudges,
+    Worlds,
+}
+
 // --- CENTRAL APP STATE (MVU MODEL) ---
 pub struct AppState {
     pub config: AppConfig,
@@ -129,8 +137,15 @@ pub struct AppState {
     pub avatar_textures: HashMap<String, egui::TextureHandle>,
     pub guild_icon_textures: HashMap<String, egui::TextureHandle>,
 
-    // Console & status feedback
-    pub overview_console_mode: bool,
+    // Console, Live2D Hero & Pop-Up Dock state
+    pub overview_popup: Option<OverviewPopup>,
+    pub live2d_rgba: Option<(usize, usize, Vec<u8>)>,
+    pub live2d_textures: Vec<egui::TextureHandle>,
+    pub live2d_tex_key: u32,
+    pub live2d_look: [f32; 2],
+    pub live2d_poke_amp: f32,
+    pub live2d_speech_idx: usize,
+    pub live2d_sparks: Vec<[f32; 5]>,
     pub auto_scroll_logs: bool,
     pub status_banner: Option<(bool, String, Instant)>,
     pub last_refresh: Instant,
@@ -178,7 +193,14 @@ impl AppState {
             avatar_textures: HashMap::new(),
             guild_icon_textures: HashMap::new(),
             auto_scroll_logs: true,
-            overview_console_mode: false,
+            overview_popup: None,
+            live2d_rgba: None,
+            live2d_textures: Vec::new(),
+            live2d_tex_key: 0,
+            live2d_look: [0.0, 0.0],
+            live2d_poke_amp: 0.0,
+            live2d_speech_idx: 0,
+            live2d_sparks: Vec::new(),
             status_banner: None,
             last_refresh: Instant::now(),
         }

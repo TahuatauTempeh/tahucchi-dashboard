@@ -271,7 +271,8 @@ impl MusicPlayer {
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, 1.0);
         if self.child.is_some() {
-            let _ = self.send_command(&format!("vol {:.3}", self.volume));
+            let gain = perceptual_gain(self.volume);
+            let _ = self.send_command(&format!("vol {gain:.3}"));
         }
     }
 
@@ -324,7 +325,9 @@ impl MusicPlayer {
         self.fallback_started_at = Instant::now();
         self.last_stat_poll = Instant::now();
 
-        if let Ok(mut child) = spawn_audio_process(&track, self.volume, start_secs.max(0.0)) {
+        if let Ok(mut child) =
+            spawn_audio_process(&track, perceptual_gain(self.volume), start_secs.max(0.0))
+        {
             self.child_stdin = child.stdin.take();
             if let Some(stdout) = child.stdout.take() {
                 let metrics_ref = Arc::clone(&self.metrics);
@@ -448,6 +451,7 @@ const fn supports_live_stdin() -> bool {
 const MACOS_JXA_PLAYER: &str = r#"
 ObjC.import("AVFoundation");
 ObjC.import("Foundation");
+ObjC.import("stdlib");
 var env = $.NSProcessInfo.processInfo.environment;
 var path = env.objectForKey("TAHU_AUDIO_PATH").js;
 var vol = parseFloat(env.objectForKey("TAHU_AUDIO_VOL").js || "0.5");
@@ -486,7 +490,7 @@ while (true) {
             report();
         } else if (line.indexOf("vol ") === 0) {
             var v = parseFloat(line.slice(4));
-            if (!isNaN(v)) player.volume = Math.max(0, Math.min(1, v));
+            if (!isNaN(v)) player.setVolume(Math.max(0, Math.min(1, v)));
         } else if (line.indexOf("seek ") === 0) {
             var s = parseFloat(line.slice(5));
             if (!isNaN(s)) {
@@ -551,6 +555,13 @@ while ($true) {
 }
 "#;
 
+/// Maps a linear `[0.0, 1.0]` UI slider value to perceptual audio gain (`v^2`)
+/// so volume adjustments remain responsive across the full slider range.
+pub(crate) fn perceptual_gain(volume: f32) -> f32 {
+    let v = volume.clamp(0.0, 1.0);
+    v * v
+}
+
 fn spawn_audio_process(path: &Path, volume: f32, start_secs: f64) -> std::io::Result<Child> {
     #[cfg(target_os = "macos")]
     {
@@ -602,6 +613,121 @@ fn spawn_audio_process(path: &Path, volume: f32, start_secs: f64) -> std::io::Re
     }
 }
 
+/// Lightweight audio player for bundled Tahucchi dialogue voice clips.
+/// Runs independently of `MusicPlayer` so poking Tahucchi never restarts background BGM,
+/// while supporting live volume updates mid-playback via stdin.
+pub struct DialogueVoicePlayer {
+    child: Arc<Mutex<Option<(Child, Option<ChildStdin>)>>>,
+}
+
+impl DialogueVoicePlayer {
+    pub fn new() -> Self {
+        Self {
+            child: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn play_bytes(&self, clip_idx: usize, bytes: &[u8], volume: f32) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.stop();
+
+        let temp_path = std::env::temp_dir().join(format!("tahu_voice_{clip_idx}.m4a"));
+        let needs_write = match fs::metadata(&temp_path) {
+            Ok(meta) => meta.len() != bytes.len() as u64,
+            Err(_) => true,
+        };
+        if needs_write && fs::write(&temp_path, bytes).is_err() {
+            return;
+        }
+
+        let gain = perceptual_gain(volume);
+        if let Ok(mut proc_child) = spawn_live_voice_process(&temp_path, gain) {
+            let stdin = proc_child.stdin.take();
+            if let Ok(mut guard) = self.child.lock() {
+                *guard = Some((proc_child, stdin));
+            }
+        }
+    }
+
+    /// Updates volume live on any currently playing Tahucchi voice clip.
+    pub fn set_volume(&self, volume: f32) {
+        let gain = perceptual_gain(volume);
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some((ref mut c, ref mut stdin_opt)) = *guard {
+                if matches!(c.try_wait(), Ok(None)) {
+                    if let Some(ref mut stdin) = stdin_opt {
+                        let _ = stdin.write_all(format!("vol {gain:.3}\n").as_bytes());
+                        let _ = stdin.flush();
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn stop(&self) {
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some((mut c, mut stdin_opt)) = guard.take() {
+                if let Some(mut stdin) = stdin_opt.take() {
+                    let _ = stdin.write_all(b"quit\n");
+                    let _ = stdin.flush();
+                }
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+}
+
+impl Default for DialogueVoicePlayer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for DialogueVoicePlayer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn spawn_live_voice_process(path: &Path, gain: f32) -> std::io::Result<Child> {
+    let clamped = gain.clamp(0.0, 1.0);
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", MACOS_JXA_PLAYER])
+            .env("TAHU_AUDIO_PATH", path)
+            .env("TAHU_AUDIO_VOL", format!("{clamped:.3}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("powershell")
+            .args(["-NoProfile", "-Command", WINDOWS_PS_PLAYER])
+            .env("TAHU_AUDIO_PATH", path)
+            .env("TAHU_AUDIO_VOL", format!("{clamped:.3}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = clamped;
+        Command::new("ffplay")
+            .args(["-nodisp", "-autoexit", "-loglevel", "quiet"])
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,5 +749,14 @@ mod tests {
         assert_eq!(format_mm_ss(0.0), "0:00");
         assert_eq!(format_mm_ss(65.0), "1:05");
         assert_eq!(format_mm_ss(f64::NAN), "0:00");
+    }
+
+    #[test]
+    fn perceptual_gain_scales_quadratically_and_clamps() {
+        assert_eq!(perceptual_gain(-0.4), 0.0);
+        assert_eq!(perceptual_gain(0.0), 0.0);
+        assert!((perceptual_gain(0.5) - 0.25).abs() < 1e-6);
+        assert_eq!(perceptual_gain(1.0), 1.0);
+        assert_eq!(perceptual_gain(1.8), 1.0);
     }
 }

@@ -11,9 +11,12 @@ use crate::services::github_service::{
 use crate::services::mascot_service::{
     load_default_mascot_frames, load_mascot_frames, pick_mascot_file_dialog,
 };
-use crate::services::music_service::{pick_folder_dialog, pick_music_folder_dialog, MusicPlayer};
+use crate::services::music_service::{
+    pick_folder_dialog, pick_music_folder_dialog, DialogueVoicePlayer, MusicPlayer,
+};
 use crate::services::process_service::BotRunner;
 use crate::ui::effects::UiEffects;
+use crate::ui::views::overview::LIVE2D_VOICE_CLIPS;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -26,6 +29,7 @@ pub fn handle_message(
     db: &DbWorker,
     runner: &mut BotRunner,
     music: &mut MusicPlayer,
+    voice_player: &DialogueVoicePlayer,
     effects: &mut UiEffects,
     update_tx: &Sender<Result<ReleaseInfo, String>>,
     dialog_tx: &Sender<DialogResult>,
@@ -56,9 +60,24 @@ pub fn handle_message(
         AppMessage::MusicPrev => {
             music.prev_track();
         }
+        AppMessage::SetMasterVolume(vol) => {
+            state.config.master_volume = vol.clamp(0.0, 1.0);
+            music.set_volume(state.config.effective_music_volume());
+            voice_player.set_volume(state.config.effective_voice_volume());
+            let _ = state.config.save();
+        }
+        AppMessage::SetSoundVolume(vol) => {
+            state.config.sound_volume = vol.clamp(0.0, 1.0);
+            let _ = state.config.save();
+        }
+        AppMessage::SetVoiceVolume(vol) => {
+            state.config.voice_volume = vol.clamp(0.0, 1.0);
+            voice_player.set_volume(state.config.effective_voice_volume());
+            let _ = state.config.save();
+        }
         AppMessage::MusicSetVolume(vol) => {
             state.config.music_volume = vol.clamp(0.0, 1.0);
-            music.set_volume(state.config.music_volume);
+            music.set_volume(state.config.effective_music_volume());
             let _ = state.config.save();
         }
         AppMessage::MusicSeek(secs) => {
@@ -176,8 +195,24 @@ pub fn handle_message(
             runner.stop();
             state.set_status(true, "Stopped local bot.");
         }
-        AppMessage::SetOverviewLogMode(console_mode) => {
-            state.overview_console_mode = console_mode;
+        AppMessage::ToggleOverviewPopup(popup) => {
+            if state.overview_popup == Some(popup) {
+                state.overview_popup = None;
+            } else {
+                state.overview_popup = Some(popup);
+            }
+        }
+        AppMessage::CloseOverviewPopup => {
+            state.overview_popup = None;
+        }
+        AppMessage::PlayLive2dVoice(idx) => {
+            if !LIVE2D_VOICE_CLIPS.is_empty() {
+                let vol = state.config.effective_voice_volume();
+                if vol > 0.001 {
+                    let clip_idx = idx % LIVE2D_VOICE_CLIPS.len();
+                    voice_player.play_bytes(clip_idx, LIVE2D_VOICE_CLIPS[clip_idx], vol);
+                }
+            }
         }
         AppMessage::ClearLogs => {
             runner.clear_logs();

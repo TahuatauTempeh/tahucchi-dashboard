@@ -22,6 +22,18 @@ fn default_mascot_pixelated() -> bool {
     true
 }
 
+fn default_master_volume() -> f32 {
+    1.0
+}
+
+fn default_sound_volume() -> f32 {
+    0.8
+}
+
+fn default_voice_volume() -> f32 {
+    0.9
+}
+
 fn default_music_volume() -> f32 {
     0.5
 }
@@ -74,6 +86,12 @@ pub struct AppConfig {
     pub custom_pixel_cursor: bool,
     #[serde(default)]
     pub music_dir_override: String,
+    #[serde(default = "default_master_volume")]
+    pub master_volume: f32,
+    #[serde(default = "default_sound_volume")]
+    pub sound_volume: f32,
+    #[serde(default = "default_voice_volume")]
+    pub voice_volume: f32,
     #[serde(default = "default_music_volume")]
     pub music_volume: f32,
 }
@@ -99,6 +117,9 @@ impl Default for AppConfig {
             mascot_pixel_res: default_mascot_pixel_res(),
             custom_pixel_cursor: default_custom_pixel_cursor(),
             music_dir_override: String::new(),
+            master_volume: default_master_volume(),
+            sound_volume: default_sound_volume(),
+            voice_volume: default_voice_volume(),
             music_volume: default_music_volume(),
         }
     }
@@ -206,6 +227,19 @@ impl AppConfig {
 
     pub fn sqlite_path(&self) -> PathBuf {
         Path::new(&self.tahucchi_dir).join("tahucchi_memory.db")
+    }
+
+    pub fn effective_music_volume(&self) -> f32 {
+        (self.master_volume * self.music_volume).clamp(0.0, 1.0)
+    }
+
+    pub fn effective_voice_volume(&self) -> f32 {
+        (self.master_volume * self.voice_volume).clamp(0.0, 1.0)
+    }
+
+    #[allow(dead_code)]
+    pub fn effective_sound_volume(&self) -> f32 {
+        (self.master_volume * self.sound_volume).clamp(0.0, 1.0)
     }
 }
 
@@ -354,5 +388,23 @@ mod tests {
             mutable.last(),
             Some(EnvLine::Entry(e)) if e.key == "CUSTOM_NEW_TOKEN" && e.is_secret
         ));
+    }
+
+    #[test]
+    fn effective_volumes_scale_by_master_and_clamp() {
+        let mut cfg = AppConfig::default();
+        cfg.master_volume = 0.5;
+        cfg.music_volume = 0.6;
+        cfg.voice_volume = 0.8;
+        cfg.sound_volume = 0.4;
+        assert!((cfg.effective_music_volume() - 0.3).abs() < 1e-6);
+        assert!((cfg.effective_voice_volume() - 0.4).abs() < 1e-6);
+        assert!((cfg.effective_sound_volume() - 0.2).abs() < 1e-6);
+
+        cfg.master_volume = 2.0;
+        cfg.voice_volume = 1.5;
+        assert_eq!(cfg.effective_voice_volume(), 1.0);
+        cfg.master_volume = -0.5;
+        assert_eq!(cfg.effective_music_volume(), 0.0);
     }
 }

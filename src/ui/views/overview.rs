@@ -1,14 +1,36 @@
 use crate::app::message::AppMessage;
-use crate::app::state::AppState;
+use crate::app::state::{AppState, OverviewPopup};
 use crate::domain::LogLevel;
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{badge_pill, draw_kpi_card, primary_pill_btn, secondary_pill_btn};
 use crate::ui::format::{format_channel_named, format_num, format_ts};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
-    self, Align, Color32, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, Pos2,
+    self, Align, Color32, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect,
     RichText, ScrollArea, Sense, Stroke, TextureOptions, Ui, Vec2,
 };
+use std::collections::VecDeque;
+
+const LIVE2D_PORTRAIT_PNG: &[u8] = include_bytes!("../../../assets/tahucchi_live2d.png");
+pub(crate) const LIVE2D_PIXEL_RES: u32 = 50;
+
+pub(crate) const LIVE2D_VOICE_CLIPS: &[&[u8]] = &[
+    include_bytes!("../../../assets/voices/line_0.m4a"),
+    include_bytes!("../../../assets/voices/line_1.m4a"),
+    include_bytes!("../../../assets/voices/line_2.m4a"),
+    include_bytes!("../../../assets/voices/line_3.m4a"),
+    include_bytes!("../../../assets/voices/line_4.m4a"),
+    include_bytes!("../../../assets/voices/line_5.m4a"),
+];
+
+const LIVE2D_SPEECHES: &[&str] = &[
+    "...Oh. What are you staring at?",
+    "Ah—! ...What? Don't poke me out of nowhere.",
+    "Eek—! Hey... watch where you're clicking.",
+    "Hmph... do you really have nothing better to do?",
+    "Tch... poke me again and I'm ignoring you.",
+    "Ngh... you're annoying, you know that?",
+];
 
 // --- OVERVIEW VIEW ---
 pub fn render(
@@ -20,183 +42,775 @@ pub fn render(
 ) {
     let today_tokens: i64 = state.snapshot.today_usage.iter().map(|u| u.total_tokens).sum();
     let today_reqs: i64 = state.snapshot.today_usage.iter().map(|u| u.requests).sum();
-    let grudges_count = state.snapshot.profiles.iter().filter(|p| p.is_offended).count();
+    let offended: Vec<_> = state
+        .snapshot
+        .profiles
+        .iter()
+        .filter(|p| p.is_offended)
+        .cloned()
+        .collect();
+    let grudges_count = offended.len();
 
-    // --- 1. TOP KPI CARDS ---
-    ui.columns(4, |cols| {
-        draw_kpi_card(
-            &mut cols[0],
-            theme,
-            "CURRENT MOOD",
-            if state.snapshot.mood.is_empty() {
-                "—".to_string()
-            } else {
-                state.snapshot.mood.clone()
-            },
-            "Synced across Wispbyte & Mac",
-            theme.accent,
-        );
-        draw_kpi_card(
-            &mut cols[1],
-            theme,
-            "TODAY'S TOKENS",
-            format_num(today_tokens),
-            &format!("{} API requests today", format_num(today_reqs)),
-            theme.success,
-        );
-        draw_kpi_card(
-            &mut cols[2],
-            theme,
-            "SAVED MESSAGES",
-            format_num(state.snapshot.total_messages_count),
-            "Across Discord & Minecraft",
-            theme.text_primary,
-        );
-        draw_kpi_card(
-            &mut cols[3],
-            theme,
-            "TRACKED USERS",
-            state.snapshot.profiles.len().to_string(),
-            &format!("{grudges_count} active grudge(s)"),
-            if grudges_count > 0 {
-                theme.warning
-            } else {
-                theme.text_primary
-            },
-        );
-    });
+    ScrollArea::vertical()
+        .id_salt("overview_main_scroll")
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width().max(300.0));
 
-    ui.add_space(12.0);
+            // --- 1. LIVE2D TAHUCCHI HERO STAGE (TOP) ---
+            render_live2d_hero(ui, state, theme, messages);
 
-    // --- 2. SPLIT WORKSPACE (LEFT 60% LOGS | RIGHT 40% GRUDGES & DANCING WIDGET) ---
-    let avail_w = ui.available_width().max(520.0);
-    let avail_h = ui.available_height().max(260.0);
-    let gap = 12.0_f32;
-    let left_w = ((avail_w - gap) * 0.60).max(280.0);
-    let right_w = (avail_w - left_w - gap).max(220.0);
+            ui.add_space(12.0);
 
-    ui.horizontal_top(|ui| {
-        // Left Column: Cloud DB feed or Local Bot Console
-        ui.allocate_ui_with_layout(
-            Vec2::new(left_w, avail_h),
-            Layout::top_down(Align::Min),
-            |ui| {
-                theme.card_frame().show(ui, |ui| {
-                    ui.set_width(ui.available_width().max(160.0));
-                    ui.set_height((avail_h - 28.0).max(200.0));
+            // --- 2. SCROLL-DOWN KPI STRIP ---
+            ui.columns(4, |cols| {
+                draw_kpi_card(
+                    &mut cols[0],
+                    theme,
+                    "CURRENT MOOD",
+                    if state.snapshot.mood.is_empty() {
+                        "—".to_string()
+                    } else {
+                        state.snapshot.mood.clone()
+                    },
+                    "Synced across Wispbyte & Mac",
+                    theme.accent,
+                );
+                draw_kpi_card(
+                    &mut cols[1],
+                    theme,
+                    "TODAY'S TOKENS",
+                    format_num(today_tokens),
+                    &format!("{} API requests today", format_num(today_reqs)),
+                    theme.success,
+                );
+                draw_kpi_card(
+                    &mut cols[2],
+                    theme,
+                    "SAVED MESSAGES",
+                    format_num(state.snapshot.total_messages_count),
+                    "Across Discord & Minecraft",
+                    theme.text_primary,
+                );
+                draw_kpi_card(
+                    &mut cols[3],
+                    theme,
+                    "TRACKED USERS",
+                    state.snapshot.profiles.len().to_string(),
+                    &format!("{grudges_count} active grudge(s)"),
+                    if grudges_count > 0 {
+                        theme.warning
+                    } else {
+                        theme.text_primary
+                    },
+                );
+            });
+
+            ui.add_space(12.0);
+
+            // --- 3. BOTTOM POP-UP DOCK + COMPANION WIDGET ---
+            theme.card_frame().show(ui, |ui| {
+                ui.set_width((ui.available_width() - 4.0).max(260.0));
+                ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            let cloud_active = !state.overview_console_mode;
-                            if (if cloud_active {
-                                primary_pill_btn(ui, theme, "Cloud / DB Activity", true)
-                            } else {
-                                secondary_pill_btn(ui, theme, "Cloud / DB Activity", true)
-                            })
-                            .clicked()
-                            {
-                                messages.push(AppMessage::SetOverviewLogMode(false));
-                            }
-
-                            if (if state.overview_console_mode {
-                                primary_pill_btn(ui, theme, "Local Console", true)
-                            } else {
-                                secondary_pill_btn(ui, theme, "Local Console", true)
-                            })
-                            .clicked()
-                            {
-                                messages.push(AppMessage::SetOverviewLogMode(true));
-                            }
-
-                            if state.overview_console_mode {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if secondary_pill_btn(ui, theme, "Clear", true).clicked() {
-                                        messages.push(AppMessage::ClearLogs);
-                                    }
-                                    ui.checkbox(&mut state.auto_scroll_logs, "Auto-scroll");
-                                });
+                        ui.label(
+                            RichText::new("Quick Pop-Up Docks")
+                                .font(FontId::proportional(13.0))
+                                .strong(),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let dock_items = [
+                                (
+                                    OverviewPopup::CloudLogs,
+                                    format!(
+                                        "Cloud / DB Logs ({})",
+                                        state.snapshot.messages.len()
+                                    ),
+                                ),
+                                (OverviewPopup::LocalConsole, "Local Console".to_string()),
+                                (
+                                    OverviewPopup::Grudges,
+                                    format!("Active Grudges ({grudges_count})"),
+                                ),
+                                (
+                                    OverviewPopup::Worlds,
+                                    format!("MC Worlds ({})", state.snapshot.worlds.len()),
+                                ),
+                            ];
+                            for (kind, label) in dock_items {
+                                let active = state.overview_popup == Some(kind);
+                                let resp = if active {
+                                    primary_pill_btn(ui, theme, &label, true)
+                                } else {
+                                    secondary_pill_btn(ui, theme, &label, true)
+                                };
+                                if resp.clicked() {
+                                    messages.push(AppMessage::ToggleOverviewPopup(kind));
+                                }
                             }
                         });
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                "Click any dock button above to pop up logs, grudges, or worlds.",
+                            )
+                            .font(FontId::proportional(11.0))
+                            .color(theme.text_secondary),
+                        );
+                    });
 
-                        ui.add_space(8.0);
-
-                        Frame::new()
-                            .fill(theme.input_bg)
-                            .stroke(Stroke::new(1.0_f32, theme.border))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::same(10))
-                            .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                    let feed_h = ui.available_height().max(160.0);
-                                    ScrollArea::vertical()
-                                        .id_salt("overview_left_feed_scroll")
-                                        .max_height(feed_h)
-                                        .stick_to_bottom(if state.overview_console_mode {
-                                            state.auto_scroll_logs
-                                        } else {
-                                            true
-                                        })
-                                        .show(ui, |ui| {
-                                            ui.set_width(ui.available_width().max(120.0));
-                                            if state.overview_console_mode {
-                                                render_local_console(ui, runner, theme);
-                                            } else {
-                                                render_cloud_activity(ui, state, theme);
-                                            }
-                                        });
-                                });
-                            });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        render_mascot_widget(ui, state, theme);
                     });
                 });
-            },
+            });
+        });
+
+    // --- 4. FLOATING POP-UP MODAL WHEN A DOCK TAB IS OPEN ---
+    if let Some(popup) = state.overview_popup {
+        render_overview_popup(ui.ctx(), popup, state, runner, theme, &offended, messages);
+    }
+}
+
+/// Renders the centerpiece Live2D Tahucchi stage with pixel filter, eye blink, cursor parallax, and poke sparks.
+fn render_live2d_hero(
+    ui: &mut Ui,
+    state: &mut AppState,
+    theme: &ThemePalette,
+    messages: &mut Vec<AppMessage>,
+) {
+    ensure_live2d_texture(ui.ctx(), state);
+
+    theme.card_frame().show(ui, |ui| {
+        ui.set_width((ui.available_width() - 4.0).max(260.0));
+
+        // Hero Controls Row
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Live2D Tahucchi")
+                    .font(FontId::proportional(15.0))
+                    .strong(),
+            );
+            let mood_text = if state.snapshot.mood.is_empty() {
+                "mood: playful".to_string()
+            } else {
+                format!("mood: {}", state.snapshot.mood)
+            };
+            badge_pill(ui, &mood_text, theme.bg_subtle, theme.accent, theme.border);
+        });
+
+        ui.add_space(8.0);
+
+        // Inner Live2D Canvas Frame
+        Frame::new()
+            .fill(theme.bg_app)
+            .stroke(Stroke::new(1.0_f32, theme.border))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::same(12))
+            .show(ui, |ui| {
+                let speech = LIVE2D_SPEECHES
+                    [state.live2d_speech_idx % LIVE2D_SPEECHES.len()];
+                ui.vertical_centered(|ui| {
+                    badge_pill(
+                        ui,
+                        speech,
+                        theme.bg_card,
+                        theme.text_primary,
+                        theme.border,
+                    );
+                });
+                ui.add_space(6.0);
+
+                let stage_w = ui.available_width().max(260.0);
+                let stage_h = (ui.ctx().screen_rect().height() * 0.44).clamp(250.0, 350.0);
+                let (stage_rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(stage_w, stage_h), Sense::click());
+
+                // Smooth cursor tracking & click-to-poke reaction
+                let (target_x, target_y) = if let Some(ptr) = ui.ctx().pointer_hover_pos() {
+                    if stage_rect.contains(ptr) {
+                        let nx = ((ptr.x - stage_rect.center().x) / (stage_rect.width() * 0.5))
+                            .clamp(-1.0, 1.0);
+                        let ny = ((ptr.y - stage_rect.center().y) / (stage_rect.height() * 0.5))
+                            .clamp(-1.0, 1.0);
+                        (nx, ny)
+                    } else {
+                        (0.0, 0.0)
+                    }
+                } else {
+                    (0.0, 0.0)
+                };
+                state.live2d_look[0] += (target_x - state.live2d_look[0]) * 0.14;
+                state.live2d_look[1] += (target_y - state.live2d_look[1]) * 0.14;
+                state.live2d_poke_amp *= 0.88;
+
+                if resp.clicked() {
+                    state.live2d_poke_amp = 1.0;
+                    state.live2d_speech_idx = (state.live2d_speech_idx + 1) % LIVE2D_SPEECHES.len();
+                    messages.push(AppMessage::PlayLive2dVoice(state.live2d_speech_idx));
+                    let origin = resp.interact_pointer_pos().unwrap_or(stage_rect.center());
+                    for i in 0..10 {
+                        let ang = (std::f32::consts::TAU * i as f32) / 10.0 + (i as f32) * 0.13;
+                        let spd = 1.8 + ((i % 3) as f32) * 0.85;
+                        state.live2d_sparks.push([
+                            origin.x,
+                            origin.y,
+                            ang.cos() * spd,
+                            ang.sin() * spd - 0.8,
+                            1.0,
+                        ]);
+                    }
+                }
+
+                if ui.is_rect_visible(stage_rect) {
+                    paint_live2d_stage(ui, stage_rect, state, theme);
+                }
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Move cursor to track · click Tahucchi to poke")
+                            .font(FontId::proportional(11.0))
+                            .color(theme.text_secondary),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("Scroll down for mood, stats & bottom dock ↓")
+                                .font(FontId::proportional(11.0))
+                                .color(theme.accent),
+                        );
+                    });
+                });
+            });
+    });
+}
+
+fn paint_live2d_stage(ui: &Ui, stage_rect: Rect, state: &mut AppState, theme: &ThemePalette) {
+    let painter = ui.painter_at(stage_rect);
+    let t = ui.ctx().input(|i| i.time) as f32;
+
+    // Subtle floating pixel squares in the background
+    for i in 0..5 {
+        let fx = stage_rect.left()
+            + stage_rect.width() * (0.14 + (i as f32) * 0.18)
+            + (t * 0.55 + (i as f32) * 1.4).sin() * 14.0;
+        let fy = stage_rect.top()
+            + stage_rect.height() * (0.22 + ((i % 3) as f32) * 0.26)
+            + (t * 0.65 + (i as f32)).cos() * 10.0;
+        let sz = 10.0 + ((i % 2) as f32) * 4.0;
+        let col = if i % 2 == 0 {
+            theme.accent.gamma_multiply(0.14)
+        } else {
+            theme.border.gamma_multiply(0.28)
+        };
+        painter.rect_filled(
+            Rect::from_center_size(Pos2::new(fx, fy), Vec2::splat(sz)),
+            CornerRadius::same(2),
+            col,
         );
+    }
 
-        ui.add_space(gap);
+    let look_x = state.live2d_look[0];
+    let look_y = state.live2d_look[1];
+    let poke = state.live2d_poke_amp;
 
-        // Right Column: Grudges, Minecraft Worlds, and Bottom-Right Companion Mascot
-        ui.allocate_ui_with_layout(
-            Vec2::new(right_w, avail_h),
-            Layout::top_down(Align::Min),
-            |ui| {
-                theme.card_frame().show(ui, |ui| {
-                    ui.set_width(ui.available_width().max(160.0));
-                    ui.set_height((avail_h - 28.0).max(200.0));
+    let (blink_amt, happy_poke) = compute_blink_state(t, poke);
+    let frame_idx = select_blink_frame_index(state.live2d_textures.len(), blink_amt, happy_poke);
+    let Some(tex) = state.live2d_textures.get(frame_idx) else {
+        return;
+    };
 
-                    ui.vertical(|ui| {
-                        let mascot_zone_h = (state.config.mascot_size + 24.0).clamp(108.0, 210.0);
-                        let top_scroll_h = (ui.available_height() - mascot_zone_h - 8.0).max(90.0);
+    let breath = (t * 2.2).sin() * 0.025;
+    let bob_y = (t * 2.2).sin() * 4.0 + look_y * 6.0 + poke * 7.0;
+    let shift_x = look_x * 11.0;
+    let scale_x = 1.0 + breath + poke * 0.09;
+    let scale_y = 1.0 - breath * 0.6 - poke * 0.08;
 
-                        ScrollArea::vertical()
-                            .id_salt("overview_right_controls_scroll")
-                            .max_height(top_scroll_h)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width().max(140.0));
-                                ui.label(
-                                    RichText::new("Active Grudges")
-                                        .font(FontId::proportional(13.5))
-                                        .strong(),
+    let base_h = (stage_rect.height() * 0.78).clamp(160.0, 270.0);
+    let base_w = (base_h * 2.0).min(stage_rect.width() * 0.88);
+    let base_h = base_w * 0.5;
+    let draw_w = base_w * scale_x;
+    let draw_h = base_h * scale_y;
+
+    let center = Pos2::new(
+        stage_rect.center().x + shift_x,
+        stage_rect.center().y - 4.0 + bob_y,
+    );
+    let img_rect = Rect::from_center_size(center, Vec2::new(draw_w, draw_h));
+
+    // Soft ground shadow
+    let shadow_rect = Rect::from_center_size(
+        Pos2::new(
+            stage_rect.center().x + shift_x * 0.4,
+            stage_rect.bottom() - 12.0,
+        ),
+        Vec2::new(draw_w * 0.62, 12.0),
+    );
+    painter.rect_filled(
+        shadow_rect,
+        CornerRadius::same(6),
+        theme.text_primary.gamma_multiply(0.14),
+    );
+
+    // Framed rounded portrait using pre-baked pixel-grid eye blink texture
+    let frame_rect = img_rect.expand(4.0);
+    painter.rect_filled(frame_rect, CornerRadius::same(18), theme.border);
+    painter.image(
+        tex.id(),
+        img_rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+    painter.rect_stroke(
+        img_rect,
+        CornerRadius::same(14),
+        Stroke::new(2.0_f32, theme.accent.gamma_multiply(0.65)),
+        egui::StrokeKind::Inside,
+    );
+
+    // Click poke sparkles
+    let mut i = state.live2d_sparks.len();
+    while i > 0 {
+        i -= 1;
+        state.live2d_sparks[i][0] += state.live2d_sparks[i][2];
+        state.live2d_sparks[i][1] += state.live2d_sparks[i][3];
+        state.live2d_sparks[i][4] -= 0.04;
+        let sp = state.live2d_sparks[i];
+        if sp[4] <= 0.0 {
+            state.live2d_sparks.remove(i);
+            continue;
+        }
+        let sz = 5.0 * sp[4].max(0.3);
+        painter.rect_filled(
+            Rect::from_center_size(Pos2::new(sp[0], sp[1]), Vec2::splat(sz)),
+            CornerRadius::same(1),
+            theme.accent.gamma_multiply(sp[4]),
+        );
+    }
+}
+
+fn compute_blink_state(t: f32, poke: f32) -> (f32, bool) {
+    let blink_phase = t % 3.4;
+    let auto_blink = if blink_phase > 3.10 {
+        ease_blink((blink_phase - 3.10) / 0.30)
+    } else {
+        0.0
+    };
+    let poke_squint = if poke > 0.15 {
+        (poke * 1.15).powf(0.9).min(1.0)
+    } else {
+        0.0
+    };
+    let blink_amt = auto_blink.max(poke_squint);
+    let happy_poke = poke_squint > 0.2 && poke_squint >= auto_blink;
+    (blink_amt, happy_poke)
+}
+
+fn select_blink_frame_index(frame_count: usize, blink_amt: f32, happy_poke: bool) -> usize {
+    if frame_count < 6 {
+        return 0;
+    }
+    if happy_poke && blink_amt >= 0.45 {
+        5
+    } else if blink_amt >= 0.90 {
+        4
+    } else if blink_amt >= 0.70 {
+        3
+    } else if blink_amt >= 0.42 {
+        2
+    } else if blink_amt >= 0.16 {
+        1
+    } else {
+        0
+    }
+}
+
+/// Smooth sine-power easing over `[0.0, 1.0]` for natural blink motion.
+pub(crate) fn ease_blink(progress: f32) -> f32 {
+    let clamped = progress.clamp(0.0, 1.0);
+    (clamped * std::f32::consts::PI).sin().max(0.0).powf(1.35)
+}
+
+/// Classifies pixels belonging to the cooler/darker eye cavities vs warm pinkish face skin.
+pub(crate) fn is_eye_pixel(r: u8, g: u8, b: u8) -> bool {
+    (r as i32 - b as i32) <= 20 || (r as u32 + g as u32 + b as u32) < 435
+}
+
+/// Flood-fills connected eye pixels inside a bounded facial search window.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn detect_eye_mask(
+    rgba: &[u8],
+    w: usize,
+    h: usize,
+    seed_fx: f32,
+    seed_fy: f32,
+    x_min_f: f32,
+    x_max_f: f32,
+    y_min_f: f32,
+    y_max_f: f32,
+) -> Vec<bool> {
+    let mut mask = vec![false; w * h];
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return mask;
+    }
+
+    let x0 = ((w as f32 * x_min_f).floor() as isize).clamp(0, w as isize - 1) as usize;
+    let x1 = ((w as f32 * x_max_f).ceil() as isize).clamp(x0 as isize, w as isize - 1) as usize;
+    let y0 = ((h as f32 * y_min_f).round() as isize).clamp(0, h as isize - 1) as usize;
+    let y1 = ((h as f32 * y_max_f).ceil() as isize).clamp(y0 as isize, h as isize - 1) as usize;
+
+    let sx_pref = ((w as f32 * seed_fx).round() as isize).clamp(x0 as isize, x1 as isize) as usize;
+    let sy_pref = ((h as f32 * seed_fy).round() as isize).clamp(y0 as isize, y1 as isize) as usize;
+
+    let mut start = None;
+    'search: for rad in 0..=4isize {
+        for dy in -rad..=rad {
+            for dx in -rad..=rad {
+                let cx = sx_pref as isize + dx;
+                let cy = sy_pref as isize + dy;
+                if cx >= x0 as isize && cx <= x1 as isize && cy >= y0 as isize && cy <= y1 as isize
+                {
+                    let (ux, uy) = (cx as usize, cy as usize);
+                    let i = (uy * w + ux) * 4;
+                    if is_eye_pixel(rgba[i], rgba[i + 1], rgba[i + 2]) {
+                        start = Some((ux, uy));
+                        break 'search;
+                    }
+                }
+            }
+        }
+    }
+
+    let Some((sx, sy)) = start else {
+        return mask;
+    };
+
+    let mut queue = VecDeque::new();
+    mask[sy * w + sx] = true;
+    queue.push_back((sx, sy));
+
+    while let Some((cx, cy)) = queue.pop_front() {
+        let neighbors = [
+            cx.checked_sub(1).map(|nx| (nx, cy)),
+            if cx + 1 <= x1 { Some((cx + 1, cy)) } else { None },
+            cy.checked_sub(1).map(|ny| (cx, ny)),
+            if cy + 1 <= y1 { Some((cx, cy + 1)) } else { None },
+        ];
+        for (nx, ny) in neighbors.into_iter().flatten() {
+            if nx < x0 || nx > x1 || ny < y0 || ny > y1 {
+                continue;
+            }
+            let idx = ny * w + nx;
+            if mask[idx] {
+                continue;
+            }
+            let p = idx * 4;
+            if is_eye_pixel(rgba[p], rgba[p + 1], rgba[p + 2]) {
+                mask[idx] = true;
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+
+    // Prune isolated eyebrow/lash overhang pixels along the upper search boundary
+    if y0 + 1 <= y1 {
+        for x in x0..=x1 {
+            if mask[y0 * w + x] && !mask[(y0 + 1) * w + x] {
+                mask[y0 * w + x] = false;
+            }
+        }
+    }
+
+    mask
+}
+
+/// Paints pixelated eyelids & lash line strictly within each detected eye mask.
+pub(crate) fn bake_blink_frame(
+    base_rgba: &[u8],
+    w: usize,
+    h: usize,
+    left_mask: &[bool],
+    right_mask: &[bool],
+    blink_amt: f32,
+    happy_poke: bool,
+) -> Vec<u8> {
+    let mut out = base_rgba.to_vec();
+    if blink_amt <= 0.01 {
+        return out;
+    }
+    paint_eye_mask_blink(base_rgba, &mut out, w, h, left_mask, blink_amt, happy_poke);
+    paint_eye_mask_blink(base_rgba, &mut out, w, h, right_mask, blink_amt, happy_poke);
+    out
+}
+
+fn paint_eye_mask_blink(
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    mask: &[bool],
+    blink_amt: f32,
+    happy_poke: bool,
+) {
+    let mut min_x = w;
+    let mut max_x = 0usize;
+    let mut eye_top = h;
+    let mut eye_bot = 0usize;
+
+    for y in 0..h {
+        for x in 0..w {
+            if mask[y * w + x] {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                eye_top = eye_top.min(y);
+                eye_bot = eye_bot.max(y);
+            }
+        }
+    }
+
+    if min_x > max_x || eye_top > eye_bot {
+        return;
+    }
+
+    let top_skin = sample_bridge_skin(src, w, h, [0xCE, 0xA4, 0xAE]);
+    let eye_h = (eye_bot - eye_top + 1) as f32;
+    let span_y = (eye_bot - eye_top).max(1) as f32;
+    let mid_x = (min_x + max_x) as f32 * 0.5;
+    let half_w = ((max_x - min_x) as f32 * 0.5).max(1.0);
+
+    for x in min_x..=max_x {
+        let bot_skin = sample_skin_below(src, mask, w, h, x, eye_bot, [0xD4, 0x9C, 0xA3]);
+        let u = ((x as f32 - mid_x) / half_w).clamp(-1.0, 1.0);
+        let arch = (1.0 - u * u).max(0.0);
+        let curve_dip = if happy_poke {
+            -eye_h * 0.16 * blink_amt
+        } else {
+            eye_h * 0.08 * blink_amt
+        };
+
+        let upper_y = (eye_top as f32 + eye_h * 0.70 * blink_amt + curve_dip * arch)
+            .clamp(eye_top as f32, eye_bot as f32);
+        let lower_y = if blink_amt >= 0.90 {
+            upper_y
+        } else {
+            (eye_bot as f32 - eye_h * 0.30 * blink_amt * arch.powf(0.75))
+                .clamp(upper_y, eye_bot as f32)
+        };
+        let lash_y = (upper_y.round() as isize).clamp(eye_top as isize, eye_bot as isize) as usize;
+
+        for y in eye_top..=eye_bot {
+            if !mask[y * w + x] {
+                continue;
+            }
+            let p = (y * w + x) * 4;
+            if blink_amt >= 0.25 && y == lash_y && u.abs() <= 0.85 {
+                dst[p] = 0x47;
+                dst[p + 1] = 0x30;
+                dst[p + 2] = 0x2C;
+                dst[p + 3] = 255;
+            } else if (y as f32) <= upper_y {
+                let t_vert = ((y - eye_top) as f32 / span_y).clamp(0.0, 1.0);
+                dst[p] = lerp_u8(top_skin[0], bot_skin[0], t_vert);
+                dst[p + 1] = lerp_u8(top_skin[1], bot_skin[1], t_vert);
+                dst[p + 2] = lerp_u8(top_skin[2], bot_skin[2], t_vert);
+                dst[p + 3] = 255;
+            } else if (y as f32) >= lower_y {
+                dst[p] = bot_skin[0];
+                dst[p + 1] = bot_skin[1];
+                dst[p + 2] = bot_skin[2];
+                dst[p + 3] = 255;
+            }
+        }
+    }
+}
+
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8
+}
+
+fn sample_bridge_skin(src: &[u8], w: usize, h: usize, fallback: [u8; 3]) -> [u8; 3] {
+    let bx = ((w as f32 * 0.48).round() as usize).min(w.saturating_sub(1));
+    let by = ((h as f32 * 0.44).round() as usize).min(h.saturating_sub(1));
+    for dx in 0..=2isize {
+        let sx = (bx as isize + dx).clamp(0, w.saturating_sub(1) as isize) as usize;
+        let p = (by * w + sx) * 4;
+        if src[p] > 180 && (src[p] as i32 - src[p + 2] as i32) > 15 {
+            return [src[p], src[p + 1], src[p + 2]];
+        }
+    }
+    fallback
+}
+
+fn sample_skin_below(
+    src: &[u8],
+    mask: &[bool],
+    w: usize,
+    h: usize,
+    x: usize,
+    eye_bot: usize,
+    fallback: [u8; 3],
+) -> [u8; 3] {
+    for off in 1..=3usize {
+        let uy = eye_bot + off;
+        if uy >= h {
+            break;
+        }
+        if mask[uy * w + x] {
+            continue;
+        }
+        let p = (uy * w + x) * 4;
+        if src[p] > 175 && (src[p] as i32 - src[p + 2] as i32) > 12 {
+            return [src[p], src[p + 1], src[p + 2]];
+        }
+    }
+    fallback
+}
+
+/// Decodes, detects both eyes on the active pixel grid, and caches 6 pre-baked pixelated blink frames.
+fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
+    if state.live2d_rgba.is_none() {
+        if let Ok(decoded) = image::load_from_memory(LIVE2D_PORTRAIT_PNG) {
+            let rgba = decoded.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            state.live2d_rgba = Some((w as usize, h as usize, rgba.into_raw()));
+        }
+    }
+
+    let wanted_key = LIVE2D_PIXEL_RES;
+    if !state.live2d_textures.is_empty() && state.live2d_tex_key == wanted_key {
+        return;
+    }
+
+    let Some((src_w, src_h, ref src_rgba)) = state.live2d_rgba else {
+        return;
+    };
+
+    let h = wanted_key as usize;
+    let w = ((src_w * h) / src_h.max(1)).max(40);
+    let mut base_rgba = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let sy = (y * src_h) / h;
+        for x in 0..w {
+            let sx = (x * src_w) / w;
+            let si = (sy * src_w + sx) * 4;
+            let di = (y * w + x) * 4;
+            base_rgba[di..di + 4].copy_from_slice(&src_rgba[si..si + 4]);
+        }
+    }
+
+    let left_mask = detect_eye_mask(&base_rgba, w, h, 0.365, 0.48, 0.315, 0.43, 0.38, 0.57);
+    let right_mask = detect_eye_mask(&base_rgba, w, h, 0.625, 0.48, 0.56, 0.70, 0.38, 0.57);
+
+    let specs = [
+        (0.0_f32, false),
+        (0.28, false),
+        (0.58, false),
+        (0.86, false),
+        (1.0, false),
+        (1.0, true),
+    ];
+
+    state.live2d_textures = specs
+        .iter()
+        .enumerate()
+        .map(|(idx, (amt, happy))| {
+            let frame_rgba = if *amt <= 0.01 {
+                base_rgba.clone()
+            } else {
+                bake_blink_frame(&base_rgba, w, h, &left_mask, &right_mask, *amt, *happy)
+            };
+            let img = ColorImage::from_rgba_unmultiplied([w, h], &frame_rgba);
+            ctx.load_texture(
+                format!("tahucchi_live2d_blink_{idx}"),
+                img,
+                TextureOptions::NEAREST,
+            )
+        })
+        .collect();
+    state.live2d_tex_key = wanted_key;
+}
+
+/// Renders the floating pop-up modal when one of the bottom dock tabs is active.
+fn render_overview_popup(
+    ctx: &egui::Context,
+    popup: OverviewPopup,
+    state: &mut AppState,
+    runner: &BotRunner,
+    theme: &ThemePalette,
+    offended: &[crate::domain::UserProfile],
+    messages: &mut Vec<AppMessage>,
+) {
+    let title = match popup {
+        OverviewPopup::CloudLogs => "Cloud / DB Activity",
+        OverviewPopup::LocalConsole => "Local Bot Console",
+        OverviewPopup::Grudges => "Active Grudges",
+        OverviewPopup::Worlds => "Recent Minecraft Worlds",
+    };
+
+    egui::Window::new(title)
+        .id(egui::Id::new("overview_dock_popup_window"))
+        .collapsible(false)
+        .resizable(true)
+        .title_bar(false)
+        .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -48.0))
+        .default_width(660.0)
+        .frame(
+            Frame::new()
+                .fill(theme.bg_card)
+                .stroke(Stroke::new(1.5_f32, theme.accent))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(14)),
+        )
+        .show(ctx, |ui| {
+            ui.set_min_width(340.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .font(FontId::proportional(14.5))
+                        .strong(),
+                );
+                if popup == OverviewPopup::LocalConsole {
+                    ui.add_space(8.0);
+                    ui.checkbox(&mut state.auto_scroll_logs, "Auto-scroll");
+                    if secondary_pill_btn(ui, theme, "Clear", true).clicked() {
+                        messages.push(AppMessage::ClearLogs);
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if secondary_pill_btn(ui, theme, "Close", true).clicked() {
+                        messages.push(AppMessage::CloseOverviewPopup);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+
+            ScrollArea::vertical()
+                .id_salt("overview_popup_scroll")
+                .max_height(310.0)
+                .stick_to_bottom(
+                    popup == OverviewPopup::LocalConsole && state.auto_scroll_logs,
+                )
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width().max(260.0));
+                    match popup {
+                        OverviewPopup::CloudLogs => render_cloud_activity(ui, state, theme),
+                        OverviewPopup::LocalConsole => render_local_console(ui, runner, theme),
+                        OverviewPopup::Grudges => {
+                            if offended.is_empty() {
+                                badge_pill(
+                                    ui,
+                                    "No active grudges right now.",
+                                    theme.bg_subtle,
+                                    theme.success,
+                                    theme.border,
                                 );
-                                ui.add_space(6.0);
-
-                                let offended: Vec<_> = state
-                                    .snapshot
-                                    .profiles
-                                    .iter()
-                                    .filter(|p| p.is_offended)
-                                    .collect();
-
-                                if offended.is_empty() {
-                                    badge_pill(
-                                        ui,
-                                        "No active grudges",
-                                        theme.bg_subtle,
-                                        theme.success,
-                                        theme.border,
-                                    );
-                                } else {
-                                    for prof in offended {
-                                        theme.subtle_frame().show(ui, |ui| {
-                                            ui.set_width((ui.available_width() - 4.0).max(120.0));
-                                            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                            } else {
+                                for prof in offended {
+                                    theme.subtle_frame().show(ui, |ui| {
+                                        ui.set_width((ui.available_width() - 4.0).max(200.0));
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Min),
+                                            |ui| {
                                                 if primary_pill_btn(
                                                     ui,
                                                     theme,
@@ -224,7 +838,9 @@ pub fn render(
                                                                     RichText::new(
                                                                         &prof.offended_reason,
                                                                     )
-                                                                    .font(FontId::proportional(11.0))
+                                                                    .font(FontId::proportional(
+                                                                        11.5,
+                                                                    ))
                                                                     .color(theme.text_secondary),
                                                                 )
                                                                 .wrap(),
@@ -232,54 +848,55 @@ pub fn render(
                                                         }
                                                     },
                                                 );
-                                            });
-                                        });
-                                        ui.add_space(4.0);
-                                    }
-                                }
-
-                                ui.add_space(12.0);
-                                ui.label(
-                                    RichText::new("Recent Minecraft Worlds")
-                                        .font(FontId::proportional(13.5))
-                                        .strong(),
-                                );
-                                ui.add_space(6.0);
-                                if state.snapshot.worlds.is_empty() {
-                                    ui.label(
-                                        RichText::new("No Minecraft worlds recorded yet.")
-                                            .font(FontId::proportional(11.5))
-                                            .color(theme.text_secondary),
-                                    );
-                                } else {
-                                    ui.horizontal_wrapped(|ui| {
-                                        for world in state.snapshot.worlds.iter().take(5) {
-                                            badge_pill(
-                                                ui,
-                                                &format!("{} ({})", world.world_name, world.host_type),
-                                                theme.bg_subtle,
-                                                theme.text_primary,
-                                                theme.border,
-                                            );
-                                        }
+                                            },
+                                        );
                                     });
+                                    ui.add_space(4.0);
                                 }
-                            });
-
-                        // --- BOTTOM-RIGHT DANCING MASCOT / ROTATING 3D CUBE ---
-                        ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
-                            render_mascot_widget(ui, state, theme);
-                        });
-                    });
+                            }
+                        }
+                        OverviewPopup::Worlds => {
+                            if state.snapshot.worlds.is_empty() {
+                                ui.label(
+                                    RichText::new("No Minecraft worlds recorded yet.")
+                                        .color(theme.text_secondary),
+                                );
+                            } else {
+                                for world in &state.snapshot.worlds {
+                                    theme.subtle_frame().show(ui, |ui| {
+                                        ui.set_width((ui.available_width() - 4.0).max(200.0));
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} ({})",
+                                                    world.world_name, world.host_type
+                                                ))
+                                                .strong(),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(format_ts(world.last_seen))
+                                                            .font(FontId::proportional(11.0))
+                                                            .color(theme.text_secondary),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                }
+                            }
+                        }
+                    }
                 });
-            },
-        );
-    });
+        });
 }
 
 // Renders either the user's dancing GIF/PNG or a rotating 3D wireframe cube fallback
 fn render_mascot_widget(ui: &mut Ui, state: &mut AppState, theme: &ThemePalette) {
-    let size = state.config.mascot_size.clamp(48.0, 180.0);
+    let size = state.config.mascot_size.clamp(48.0, 96.0);
 
     // Lazily upload decoded RGBA frames into GPU textures
     if !state.mascot_frames.is_empty() && state.mascot_textures.len() != state.mascot_frames.len()
@@ -372,7 +989,6 @@ fn draw_rotating_cube(ui: &Ui, rect: egui::Rect, theme: &ThemePalette) {
 
     let mut proj = [Pos2::ZERO; 8];
     for (i, [x, y, z]) in verts.iter().enumerate() {
-        // Rotate around Y then X
         let x1 = x * cy - z * sy;
         let z1 = x * sy + z * cy;
         let y2 = y * cx - z1 * sx;
@@ -490,5 +1106,86 @@ fn render_local_console(ui: &mut Ui, runner: &BotRunner, theme: &ThemePalette) {
                 ui.add(egui::Label::new(RichText::new(&line.text).monospace().color(color)).wrap());
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        bake_blink_frame, detect_eye_mask, ease_blink, LIVE2D_PIXEL_RES, LIVE2D_PORTRAIT_PNG,
+        LIVE2D_SPEECHES, LIVE2D_VOICE_CLIPS,
+    };
+
+    #[test]
+    fn live2d_portrait_and_voice_assets_decode_cleanly() {
+        let img = image::load_from_memory(LIVE2D_PORTRAIT_PNG)
+            .expect("bundled tahucchi_live2d.png should decode");
+        assert_eq!(img.width(), 560);
+        assert_eq!(img.height(), 280);
+        assert_eq!(LIVE2D_PIXEL_RES, 50);
+        assert_eq!(LIVE2D_VOICE_CLIPS.len(), LIVE2D_SPEECHES.len());
+        for (i, clip) in LIVE2D_VOICE_CLIPS.iter().enumerate() {
+            assert!(!clip.is_empty(), "voice clip {i} should not be empty");
+        }
+    }
+
+    #[test]
+    fn ease_blink_stays_bounded_and_symmetric() {
+        assert_eq!(ease_blink(-0.2), 0.0);
+        assert_eq!(ease_blink(0.0), 0.0);
+        assert!((ease_blink(0.5) - 1.0).abs() < 1e-5);
+        assert!(ease_blink(1.0) < 1e-5);
+        assert_eq!(ease_blink(1.5), 0.0);
+    }
+
+    #[test]
+    fn detects_eyes_and_bakes_blink_only_inside_eye_masks() {
+        let decoded = image::load_from_memory(LIVE2D_PORTRAIT_PNG)
+            .expect("bundled tahucchi_live2d.png should decode")
+            .to_rgba8();
+        let (sw, sh) = (decoded.width() as usize, decoded.height() as usize);
+        let src_raw = decoded.into_raw();
+
+        let h = LIVE2D_PIXEL_RES as usize;
+        let w = (sw * h) / sh;
+        let mut small = vec![0u8; w * h * 4];
+        for y in 0..h {
+            let sy = (y * sh) / h;
+            for x in 0..w {
+                let sx = (x * sw) / w;
+                let si = (sy * sw + sx) * 4;
+                let di = (y * w + x) * 4;
+                small[di..di + 4].copy_from_slice(&src_raw[si..si + 4]);
+            }
+        }
+
+        let left = detect_eye_mask(&small, w, h, 0.365, 0.48, 0.315, 0.43, 0.38, 0.57);
+        let right = detect_eye_mask(&small, w, h, 0.625, 0.48, 0.56, 0.70, 0.38, 0.57);
+        assert!(left.iter().filter(|&&m| m).count() > 60);
+        assert!(right.iter().filter(|&&m| m).count() > 60);
+
+        // Verify eyebrows and left eyebrow tail (x <= 30, y <= 20) are completely excluded
+        let eyebrow_row_end = 19 * w;
+        assert!(left[..eyebrow_row_end].iter().all(|&m| !m));
+        assert!(right[..eyebrow_row_end].iter().all(|&m| !m));
+        for y in 0..=20 {
+            for x in 0..=30 {
+                assert!(!left[y * w + x], "left brow tail leaked at ({x},{y})");
+            }
+        }
+
+        let closed = bake_blink_frame(&small, w, h, &left, &right, 1.0, false);
+        let mut changed = 0usize;
+        for idx in 0..(w * h) {
+            let p = idx * 4;
+            if closed[p..p + 4] != small[p..p + 4] {
+                assert!(left[idx] || right[idx], "blink modified pixel outside eye masks");
+                let is_lash = closed[p] == 0x47 && closed[p + 1] == 0x30 && closed[p + 2] == 0x2C;
+                let is_skin = closed[p] > 180;
+                assert!(is_lash || is_skin, "unexpected pixel inside closed eye");
+                changed += 1;
+            }
+        }
+        assert!(changed > 60);
     }
 }

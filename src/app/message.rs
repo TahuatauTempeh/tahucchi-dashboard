@@ -1,4 +1,4 @@
-use crate::app::state::{CustomizeSection, Route, ServerSubView, UsageRange};
+use crate::app::state::{CustomizeSection, OverviewPopup, Route, ServerSubView, UsageRange};
 
 // --- APP EVENTS / MESSAGES ---
 // Every UI click sends one of these messages to keep state updates clean
@@ -11,6 +11,9 @@ pub enum AppMessage {
     MusicTogglePlay,
     MusicNext,
     MusicPrev,
+    SetMasterVolume(f32),
+    SetSoundVolume(f32),
+    SetVoiceVolume(f32),
     MusicSetVolume(f32),
     MusicSeek(f64),
     MusicRescan,
@@ -32,7 +35,9 @@ pub enum AppMessage {
     RefreshData,
     StartBot,
     StopBot,
-    SetOverviewLogMode(bool),
+    ToggleOverviewPopup(OverviewPopup),
+    CloseOverviewPopup,
+    PlayLive2dVoice(usize),
     ClearLogs,
     SelectCustomizeSection(CustomizeSection),
     ToggleSettingsSection(String),
