@@ -125,7 +125,7 @@ pub fn render(
                                 TextEdit::singleline(&mut entry.value)
                                     .id_salt(("env_val", idx))
                                     .password(masked)
-                                    .desired_width(ui.available_width() - 10.0),
+                                    .desired_width((ui.available_width() - 10.0).max(120.0)),
                             );
                         });
                         ui.add_space(3.0);

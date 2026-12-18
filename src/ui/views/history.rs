@@ -131,7 +131,7 @@ pub fn render(
                                     .corner_radius(CornerRadius::same(8))
                                     .inner_margin(Margin::same(8))
                                     .show(ui, |ui| {
-                                        ui.set_width(ui.available_width() - 8.0);
+                                        ui.set_width((ui.available_width() - 8.0).max(120.0));
                                         ui.horizontal(|ui| {
                                             let is_bot = row.role == "assistant";
                                             let role_lbl =

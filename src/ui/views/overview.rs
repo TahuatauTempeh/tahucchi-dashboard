@@ -77,7 +77,7 @@ pub fn render(
     ui.horizontal_top(|ui| {
         // Left Column: Live Activity / Console Switcher
         theme.card_frame().show(ui, |ui| {
-            ui.set_width(left_w - 28.0);
+            ui.set_width((left_w - 28.0).max(160.0));
             ui.set_height((avail_h - 28.0).max(220.0));
 
             ui.horizontal(|ui| {
@@ -144,7 +144,7 @@ pub fn render(
 
         // Right Column: Quick Controls (Mood, Grudges, Minecraft Worlds)
         theme.card_frame().show(ui, |ui| {
-            ui.set_width(right_w - 28.0);
+            ui.set_width((right_w - 28.0).max(160.0));
             ui.set_height((avail_h - 28.0).max(220.0));
 
             ScrollArea::vertical()
@@ -291,7 +291,7 @@ fn render_cloud_activity(ui: &mut Ui, state: &AppState, theme: &ThemePalette) {
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width() - 8.0);
+                ui.set_width((ui.available_width() - 8.0).max(120.0));
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(if is_bot { "Tahucchi" } else { "User" })

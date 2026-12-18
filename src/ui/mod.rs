@@ -13,7 +13,7 @@ use crate::ui::components::{
 };
 use crate::ui::format::truncate_chars;
 use crate::ui::theme::{by_name, THEMES};
-use eframe::egui::{self, Align, Direction, FontId, Frame, Layout, Margin, RichText, Stroke};
+use eframe::egui::{self, Align, FontId, Frame, Layout, Margin, RichText, Stroke};
 
 pub fn render(
     ctx: &egui::Context,
@@ -50,6 +50,14 @@ pub fn render(
                     palette.accent,
                 );
 
+                let pad = ((ui.available_width() - 450.0 - 270.0) * 0.5).max(8.0);
+                ui.add_space(pad);
+                if let Some(next_idx) =
+                    segmented_nav(ui, palette, Route::LABELS, state.active_route as usize)
+                {
+                    messages.push(AppMessage::Navigate(Route::from_index(next_idx)));
+                }
+
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if secondary_pill_btn(ui, palette, "Refresh", true).clicked() {
                         messages.push(AppMessage::RefreshData);
@@ -75,20 +83,6 @@ pub fn render(
                         RichText::new("Theme")
                             .font(FontId::proportional(12.0))
                             .color(palette.header_text.gamma_multiply(0.8)),
-                    );
-
-                    ui.with_layout(
-                        Layout::centered_and_justified(Direction::LeftToRight),
-                        |ui| {
-                            if let Some(next_idx) = segmented_nav(
-                                ui,
-                                palette,
-                                Route::LABELS,
-                                state.active_route as usize,
-                            ) {
-                                messages.push(AppMessage::Navigate(Route::from_index(next_idx)));
-                            }
-                        },
                     );
                 });
             });
