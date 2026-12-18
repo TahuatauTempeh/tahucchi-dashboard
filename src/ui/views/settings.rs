@@ -101,7 +101,14 @@ pub fn render(
                 messages,
                 |ui, messages| {
                     ui.horizontal_wrapped(|ui| {
-                        if primary_pill_btn(ui, theme, "Browse GIF/PNG...", true).clicked() {
+                        if primary_pill_btn(
+                            ui,
+                            theme,
+                            "Browse GIF/PNG...",
+                            !state.dialog_busy,
+                        )
+                        .clicked()
+                        {
                             messages.push(AppMessage::PickMascotFile);
                         }
                         if secondary_pill_btn(
@@ -312,8 +319,12 @@ pub fn render(
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.label("Tahucchi Folder:");
-                        let dir_w = (ui.available_width() - 120.0).max(140.0);
+                        let dir_w = (ui.available_width() - 210.0).max(120.0);
                         ui.add(TextEdit::singleline(&mut state.dir_input).desired_width(dir_w));
+                        if secondary_pill_btn(ui, theme, "Browse...", !state.dialog_busy).clicked()
+                        {
+                            messages.push(AppMessage::PickBotFolder);
+                        }
                         if secondary_pill_btn(ui, theme, "Auto-Detect", true).clicked() {
                             messages.push(AppMessage::AutoDetectBotDir);
                         }
