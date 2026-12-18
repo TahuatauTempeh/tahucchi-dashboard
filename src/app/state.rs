@@ -104,6 +104,7 @@ pub struct AppState {
     // Help, Music Drawer, & Companion Mascot state
     pub show_help_modal: bool,
     pub music_drawer_open: bool,
+    pub dialog_busy: bool,
     pub logo_texture: Option<egui::TextureHandle>,
     pub mascot_frames: Vec<MascotFrame>,
     pub mascot_textures: Vec<egui::TextureHandle>,
@@ -156,6 +157,7 @@ impl AppState {
             usage_custom_days_input: "7".to_string(),
             show_help_modal: false,
             music_drawer_open: false,
+            dialog_busy: false,
             logo_texture: None,
             mascot_frames: Vec::new(),
             mascot_textures: Vec::new(),

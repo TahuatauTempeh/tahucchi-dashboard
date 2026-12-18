@@ -643,31 +643,42 @@ fn emit_action(
     }
 }
 
+fn try_connect_repository(
+    db_url: &Option<String>,
+    sqlite_path: &PathBuf,
+) -> Result<Box<dyn BotRepository>, (String, String)> {
+    if let Some(raw_url) = db_url.as_ref().filter(|s| !s.trim().is_empty()) {
+        return PostgresRepository::connect(raw_url)
+            .map(|r| Box::new(r) as Box<dyn BotRepository>)
+            .map_err(|err| ("Supabase (Error)".to_string(), err));
+    }
+    if sqlite_path.exists() {
+        return SqliteRepository::open(sqlite_path)
+            .map(|r| Box::new(r) as Box<dyn BotRepository>)
+            .map_err(|err| ("SQLite (Error)".to_string(), err));
+    }
+    Err(("No Database Configured".to_string(), String::new()))
+}
+
 fn connect_repository(
     db_url: &Option<String>,
     sqlite_path: &PathBuf,
     evt_tx: &Sender<DbEvent>,
 ) -> Option<Box<dyn BotRepository>> {
-    if let Some(raw_url) = db_url.as_ref().filter(|s| !s.trim().is_empty()) {
-        match PostgresRepository::connect(raw_url) {
-            Ok(repo) => return Some(Box::new(repo)),
-            Err(err) => {
+    match try_connect_repository(db_url, sqlite_path) {
+        Ok(repo) => Some(repo),
+        Err((backend_label, err)) => {
+            if !err.is_empty() {
                 let _ = evt_tx.send(DbEvent::Snapshot(DbSnapshot {
                     connected: false,
-                    backend_label: "Supabase (Error)".to_string(),
+                    backend_label,
                     error: Some(err),
                     ..Default::default()
                 }));
-                return None;
             }
+            None
         }
     }
-    if sqlite_path.exists() {
-        if let Ok(repo) = SqliteRepository::open(sqlite_path) {
-            return Some(Box::new(repo));
-        }
-    }
-    None
 }
 
 fn poll_snapshot(
@@ -691,13 +702,20 @@ fn poll_snapshot(
 
     match r.fetch_snapshot(today_ts, week_ts) {
         Ok(snap) => snap,
-        Err(err) => {
+        Err(first_err) => {
             let label = r.backend_label().to_string();
             *repo = None;
+            // Transparently reconnect once when an idle pooler connection drops
+            if let Ok(mut fresh) = try_connect_repository(db_url, sqlite_path) {
+                if let Ok(snap) = fresh.fetch_snapshot(today_ts, week_ts) {
+                    *repo = Some(fresh);
+                    return snap;
+                }
+            }
             DbSnapshot {
                 connected: false,
                 backend_label: label,
-                error: Some(err),
+                error: Some(first_err),
                 ..Default::default()
             }
         }

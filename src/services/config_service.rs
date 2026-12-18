@@ -132,23 +132,51 @@ pub fn detect_tahucchi_dir() -> Option<PathBuf> {
 }
 
 impl AppConfig {
+    /// Returns the primary config location: dev repo root during `cargo run`, or per-user app data when packaged.
     pub fn config_file_path() -> PathBuf {
         if let Ok(cwd) = std::env::current_dir() {
             if cwd.join("Cargo.toml").is_file() {
                 return cwd.join("dashboard_config.json");
             }
         }
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(parent) = exe.parent() {
-                return parent.join("dashboard_config.json");
-            }
+        #[cfg(target_os = "macos")]
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Tahu")
+                .join("dashboard_config.json");
         }
-        PathBuf::from("dashboard_config.json")
+        #[cfg(target_os = "windows")]
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return PathBuf::from(appdata)
+                .join("Tahu")
+                .join("dashboard_config.json");
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Ok(home) = std::env::var("HOME") {
+            return PathBuf::from(home)
+                .join(".config")
+                .join("tahu")
+                .join("dashboard_config.json");
+        }
+        Self::legacy_exe_config_path().unwrap_or_else(|| PathBuf::from("dashboard_config.json"))
+    }
+
+    fn legacy_exe_config_path() -> Option<PathBuf> {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|p| p.join("dashboard_config.json")))
     }
 
     pub fn load() -> Self {
-        let path = Self::config_file_path();
-        if let Ok(raw) = fs::read_to_string(&path) {
+        let primary = Self::config_file_path();
+        let raw = fs::read_to_string(&primary).or_else(|_| {
+            Self::legacy_exe_config_path()
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))
+                .and_then(fs::read_to_string)
+        });
+        if let Ok(raw) = raw {
             if let Ok(mut cfg) = serde_json::from_str::<Self>(&raw) {
                 if !Path::new(&cfg.tahucchi_dir).join("bot.py").is_file() {
                     if let Some(found) = detect_tahucchi_dir() {
@@ -163,6 +191,11 @@ impl AppConfig {
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::config_file_path();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         fs::write(path, json).map_err(|e| e.to_string())
     }

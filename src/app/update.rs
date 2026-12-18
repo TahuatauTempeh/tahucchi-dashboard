@@ -1,5 +1,6 @@
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, Route, UpdateState};
+use crate::app::DialogResult;
 use crate::services::config_service::{
     detect_tahucchi_dir, find_env_value, load_env_file, save_env_file, upsert_env_value,
 };
@@ -10,7 +11,7 @@ use crate::services::github_service::{
 use crate::services::mascot_service::{
     load_default_mascot_frames, load_mascot_frames, pick_mascot_file_dialog,
 };
-use crate::services::music_service::{pick_music_folder_dialog, MusicPlayer};
+use crate::services::music_service::{pick_folder_dialog, pick_music_folder_dialog, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui::effects::UiEffects;
 use std::path::Path;
@@ -27,6 +28,7 @@ pub fn handle_message(
     music: &mut MusicPlayer,
     effects: &mut UiEffects,
     update_tx: &Sender<Result<ReleaseInfo, String>>,
+    dialog_tx: &Sender<DialogResult>,
 ) {
     match msg {
         AppMessage::Navigate(route) => {
@@ -59,6 +61,9 @@ pub fn handle_message(
             music.set_volume(state.config.music_volume);
             let _ = state.config.save();
         }
+        AppMessage::MusicSeek(secs) => {
+            music.seek(secs);
+        }
         AppMessage::MusicRescan => {
             music.rescan();
             state.set_status(
@@ -67,14 +72,12 @@ pub fn handle_message(
             );
         }
         AppMessage::PickMusicFolder => {
-            if let Some(dir) = pick_music_folder_dialog() {
-                state.config.music_dir_override = dir.clone();
-                let _ = state.config.save();
-                music.set_custom_dir(dir);
-                state.set_status(
-                    true,
-                    format!("Music folder updated ({} track(s) found).", music.tracks.len()),
-                );
+            if !state.dialog_busy {
+                state.dialog_busy = true;
+                let tx = dialog_tx.clone();
+                thread::spawn(move || {
+                    let _ = tx.send(DialogResult::MusicFolder(pick_music_folder_dialog()));
+                });
             }
         }
         AppMessage::ResetMusicFolder => {
@@ -83,12 +86,24 @@ pub fn handle_message(
             music.set_custom_dir(String::new());
             state.set_status(true, "Reset music folder back to bundled assets/music/.");
         }
+        AppMessage::PickBotFolder => {
+            if !state.dialog_busy {
+                state.dialog_busy = true;
+                let tx = dialog_tx.clone();
+                thread::spawn(move || {
+                    let chosen =
+                        pick_folder_dialog("Select your Tahucchi Bot folder (contains bot.py)");
+                    let _ = tx.send(DialogResult::BotFolder(chosen));
+                });
+            }
+        }
         AppMessage::PickMascotFile => {
-            if let Some(path) = pick_mascot_file_dialog() {
-                state.config.mascot_path = path;
-                state.config.mascot_use_cube = false;
-                let _ = state.config.save();
-                reload_mascot_frames(state);
+            if !state.dialog_busy {
+                state.dialog_busy = true;
+                let tx = dialog_tx.clone();
+                thread::spawn(move || {
+                    let _ = tx.send(DialogResult::MascotFile(pick_mascot_file_dialog()));
+                });
             }
         }
         AppMessage::SetMascotPath(path) => {
@@ -381,7 +396,7 @@ pub fn reload_mascot_frames(state: &mut AppState) {
     }
 }
 
-fn reload_env_and_reconnect(state: &mut AppState, db: &DbWorker) {
+pub(crate) fn reload_env_and_reconnect(state: &mut AppState, db: &DbWorker) {
     match load_env_file(&state.config.env_path()) {
         Ok(lines) => {
             state.env_lines = lines;

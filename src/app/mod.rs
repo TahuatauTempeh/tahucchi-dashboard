@@ -16,6 +16,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+// --- ASYNC NATIVE PICKER RESULTS ---
+pub enum DialogResult {
+    BotFolder(Option<String>),
+    MusicFolder(Option<String>),
+    MascotFile(Option<String>),
+}
+
 // --- MAIN EFRAME APPLICATION ---
 pub struct TahucchiDashboardApp {
     state: AppState,
@@ -25,6 +32,8 @@ pub struct TahucchiDashboardApp {
     effects: UiEffects,
     update_tx: Sender<Result<ReleaseInfo, String>>,
     update_rx: Receiver<Result<ReleaseInfo, String>>,
+    dialog_tx: Sender<DialogResult>,
+    dialog_rx: Receiver<DialogResult>,
 }
 
 impl TahucchiDashboardApp {
@@ -41,6 +50,7 @@ impl TahucchiDashboardApp {
 
         // Kick off a background release check when the app opens
         let (update_tx, update_rx) = mpsc::channel();
+        let (dialog_tx, dialog_rx) = mpsc::channel();
         let startup_tx = update_tx.clone();
         thread::spawn(move || {
             let _ = startup_tx.send(check_latest_release());
@@ -60,6 +70,8 @@ impl TahucchiDashboardApp {
             effects,
             update_tx,
             update_rx,
+            dialog_tx,
+            dialog_rx,
         }
     }
 
@@ -102,6 +114,41 @@ impl TahucchiDashboardApp {
             };
         }
 
+        while let Ok(res) = self.dialog_rx.try_recv() {
+            self.state.dialog_busy = false;
+            match res {
+                DialogResult::BotFolder(Some(dir)) => {
+                    let clean = dir.trim_end_matches(&['/', '\\'][..]).to_string();
+                    let chosen = if clean.is_empty() { dir } else { clean };
+                    self.state.dir_input = chosen.clone();
+                    self.state.config.tahucchi_dir = chosen;
+                    let _ = self.state.config.save();
+                    update::reload_env_and_reconnect(&mut self.state, &self.db);
+                }
+                DialogResult::MusicFolder(Some(dir)) => {
+                    self.state.config.music_dir_override = dir.clone();
+                    let _ = self.state.config.save();
+                    self.music.set_custom_dir(dir);
+                    self.state.set_status(
+                        true,
+                        format!(
+                            "Music folder updated ({} track(s) found).",
+                            self.music.tracks.len()
+                        ),
+                    );
+                }
+                DialogResult::MascotFile(Some(path)) => {
+                    self.state.config.mascot_path = path;
+                    self.state.config.mascot_use_cube = false;
+                    let _ = self.state.config.save();
+                    update::reload_mascot_frames(&mut self.state);
+                }
+                DialogResult::BotFolder(None)
+                | DialogResult::MusicFolder(None)
+                | DialogResult::MascotFile(None) => {}
+            }
+        }
+
         if let Some((_, _, at)) = &self.state.status_banner {
             if at.elapsed() > Duration::from_secs(6) {
                 self.state.status_banner = None;
@@ -124,6 +171,8 @@ impl eframe::App for TahucchiDashboardApp {
         let is_running = self.runner.is_running();
         if is_running || self.state.active_route == state::Route::Overview {
             ctx.request_repaint_after(Duration::from_millis(33));
+        } else if self.music.playing && !self.music.paused {
+            ctx.request_repaint_after(Duration::from_millis(250));
         } else {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
@@ -145,6 +194,7 @@ impl eframe::App for TahucchiDashboardApp {
                 &mut self.music,
                 &mut self.effects,
                 &self.update_tx,
+                &self.dialog_tx,
             );
         }
     }

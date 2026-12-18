@@ -7,7 +7,7 @@ pub mod views;
 
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, Route, UpdateState};
-use crate::services::music_service::MusicPlayer;
+use crate::services::music_service::{format_mm_ss, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
     badge_pill, danger_pill_btn, gear_icon_btn, help_icon_btn, primary_pill_btn,
@@ -191,8 +191,20 @@ pub fn render(
                     if secondary_pill_btn(ui, palette, "[^] Music", true).clicked() {
                         messages.push(AppMessage::ToggleMusicDrawer);
                     }
-                    let summary = if music.playing {
-                        format!("Playing: {}", music.current_track_name())
+                    let summary = if music.playing && !music.paused {
+                        format!(
+                            "Playing: {}  ({} / {})",
+                            music.current_track_name(),
+                            format_mm_ss(music.position_secs),
+                            format_mm_ss(music.duration_secs)
+                        )
+                    } else if music.playing && music.paused {
+                        format!(
+                            "Paused: {}  ({} / {})",
+                            music.current_track_name(),
+                            format_mm_ss(music.position_secs),
+                            format_mm_ss(music.duration_secs)
+                        )
                     } else if music.tracks.is_empty() {
                         "Music bar ready (click [^] Music to choose a folder)".to_string()
                     } else {
@@ -205,61 +217,97 @@ pub fn render(
                     );
                 });
             } else {
-                ui.horizontal_wrapped(|ui| {
-                    if secondary_pill_btn(ui, palette, "[v] Hide", true).clicked() {
-                        messages.push(AppMessage::ToggleMusicDrawer);
-                    }
-                    let has_tracks = !music.tracks.is_empty();
-                    if secondary_pill_btn(ui, palette, "Prev", has_tracks).clicked() {
-                        messages.push(AppMessage::MusicPrev);
-                    }
-                    let play_label = if music.playing { "Stop" } else { "Play" };
-                    if (if music.playing {
-                        danger_pill_btn(ui, palette, play_label, has_tracks)
-                    } else {
-                        primary_pill_btn(ui, palette, play_label, has_tracks)
-                    })
-                    .clicked()
-                    {
-                        messages.push(AppMessage::MusicTogglePlay);
-                    }
-                    if secondary_pill_btn(ui, palette, "Next", has_tracks).clicked() {
-                        messages.push(AppMessage::MusicNext);
-                    }
-
-                    ui.label(
-                        RichText::new(truncate_chars(&music.current_track_name(), 26))
-                            .font(FontId::proportional(12.0))
-                            .color(palette.text_primary),
-                    )
-                    .on_hover_text(&active_folder);
-
-                    ui.label(
-                        RichText::new("Vol")
-                            .font(FontId::proportional(11.5))
-                            .color(palette.text_secondary),
-                    );
-                    let mut vol = state.config.music_volume;
-                    if ui
-                        .add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
-                        .changed()
-                    {
-                        messages.push(AppMessage::MusicSetVolume(vol));
-                    }
-
-                    if secondary_pill_btn(ui, palette, "Folder...", true)
-                        .on_hover_text(format!("Current: {active_folder}"))
+                ui.vertical(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if secondary_pill_btn(ui, palette, "[v] Hide", true).clicked() {
+                            messages.push(AppMessage::ToggleMusicDrawer);
+                        }
+                        let has_tracks = !music.tracks.is_empty();
+                        if secondary_pill_btn(ui, palette, "Prev", has_tracks).clicked() {
+                            messages.push(AppMessage::MusicPrev);
+                        }
+                        let is_active = music.playing && !music.paused;
+                        let play_label = if is_active { "Pause" } else { "Play" };
+                        if (if is_active {
+                            danger_pill_btn(ui, palette, play_label, has_tracks)
+                        } else {
+                            primary_pill_btn(ui, palette, play_label, has_tracks)
+                        })
                         .clicked()
-                    {
-                        messages.push(AppMessage::PickMusicFolder);
-                    }
-                    if !state.config.music_dir_override.is_empty()
-                        && secondary_pill_btn(ui, palette, "Reset", true).clicked()
-                    {
-                        messages.push(AppMessage::ResetMusicFolder);
-                    }
-                    if secondary_pill_btn(ui, palette, "Rescan", true).clicked() {
-                        messages.push(AppMessage::MusicRescan);
+                        {
+                            messages.push(AppMessage::MusicTogglePlay);
+                        }
+                        if secondary_pill_btn(ui, palette, "Next", has_tracks).clicked() {
+                            messages.push(AppMessage::MusicNext);
+                        }
+
+                        ui.label(
+                            RichText::new(truncate_chars(&music.current_track_name(), 26))
+                                .font(FontId::proportional(12.0))
+                                .color(palette.text_primary),
+                        )
+                        .on_hover_text(&active_folder);
+
+                        ui.label(
+                            RichText::new("Vol")
+                                .font(FontId::proportional(11.5))
+                                .color(palette.text_secondary),
+                        );
+                        let mut vol = state.config.music_volume;
+                        if ui
+                            .add(egui::Slider::new(&mut vol, 0.0..=1.0).show_value(false))
+                            .changed()
+                        {
+                            messages.push(AppMessage::MusicSetVolume(vol));
+                        }
+
+                        if secondary_pill_btn(ui, palette, "Folder...", !state.dialog_busy)
+                            .on_hover_text(format!("Current: {active_folder}"))
+                            .clicked()
+                        {
+                            messages.push(AppMessage::PickMusicFolder);
+                        }
+                        if !state.config.music_dir_override.is_empty()
+                            && secondary_pill_btn(ui, palette, "Reset", true).clicked()
+                        {
+                            messages.push(AppMessage::ResetMusicFolder);
+                        }
+                        if secondary_pill_btn(ui, palette, "Rescan", true).clicked() {
+                            messages.push(AppMessage::MusicRescan);
+                        }
+                    });
+
+                    if !music.tracks.is_empty() {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let dur = music.duration_secs.max(0.0);
+                            let mut pos = music.position_secs.clamp(0.0, dur.max(1.0));
+                            ui.label(
+                                RichText::new(format_mm_ss(pos))
+                                    .font(FontId::proportional(11.0))
+                                    .color(palette.text_secondary),
+                            );
+                            let seek_enabled = dur > 0.0;
+                            let slider_w = (ui.available_width() - 56.0).max(120.0);
+                            let resp = ui
+                                .scope(|ui| {
+                                    ui.style_mut().spacing.slider_width = slider_w;
+                                    ui.add_enabled(
+                                        seek_enabled,
+                                        egui::Slider::new(&mut pos, 0.0..=dur.max(1.0))
+                                            .show_value(false),
+                                    )
+                                })
+                                .inner;
+                            if resp.changed() && seek_enabled {
+                                messages.push(AppMessage::MusicSeek(pos));
+                            }
+                            ui.label(
+                                RichText::new(format_mm_ss(dur))
+                                    .font(FontId::proportional(11.0))
+                                    .color(palette.text_secondary),
+                            );
+                        });
                     }
                 });
             }
