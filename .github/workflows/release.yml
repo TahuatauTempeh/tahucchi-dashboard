@@ -56,19 +56,34 @@ jobs:
       - name: Package macOS portable app
         if: runner.os == 'macOS'
         run: |
-          APP_DIR="release_staging/Tahucchi Dashboard.app"
+          APP_DIR="release_staging/Tahu.app"
           mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" release_artifacts
           cp target/release/tahucchi-dashboard "$APP_DIR/Contents/MacOS/tahucchi-dashboard"
           chmod +x "$APP_DIR/Contents/MacOS/tahucchi-dashboard"
+
+          ICONSET="release_staging/AppIcon.iconset"
+          mkdir -p "$ICONSET"
+          sips -z 16 16     assets/app_icon.png --out "$ICONSET/icon_16x16.png" >/dev/null
+          sips -z 32 32     assets/app_icon.png --out "$ICONSET/icon_16x16@2x.png" >/dev/null
+          sips -z 32 32     assets/app_icon.png --out "$ICONSET/icon_32x32.png" >/dev/null
+          sips -z 64 64     assets/app_icon.png --out "$ICONSET/icon_32x32@2x.png" >/dev/null
+          sips -z 128 128   assets/app_icon.png --out "$ICONSET/icon_128x128.png" >/dev/null
+          sips -z 256 256   assets/app_icon.png --out "$ICONSET/icon_128x128@2x.png" >/dev/null
+          sips -z 256 256   assets/app_icon.png --out "$ICONSET/icon_256x256.png" >/dev/null
+          sips -z 512 512   assets/app_icon.png --out "$ICONSET/icon_256x256@2x.png" >/dev/null
+          sips -z 512 512   assets/app_icon.png --out "$ICONSET/icon_512x512.png" >/dev/null
+          sips -z 1024 1024 assets/app_icon.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null
+          iconutil -c icns "$ICONSET" -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+
           cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
             <key>CFBundleName</key>
-            <string>Tahucchi Dashboard</string>
+            <string>Tahu</string>
             <key>CFBundleDisplayName</key>
-            <string>Tahucchi Dashboard</string>
+            <string>Tahu</string>
             <key>CFBundleIdentifier</key>
             <string>com.tahucchi.dashboard</string>
             <key>CFBundleVersion</key>
@@ -77,6 +92,8 @@ jobs:
             <string>0.1.0</string>
             <key>CFBundleExecutable</key>
             <string>tahucchi-dashboard</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon</string>
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>NSHighResolutionCapable</key>
