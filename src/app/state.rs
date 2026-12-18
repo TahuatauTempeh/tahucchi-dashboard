@@ -157,7 +157,6 @@ impl AppState {
         let budget_input = config.daily_token_budget.to_string();
         let dir_input = config.tahucchi_dir.clone();
         let initial_route = Route::from_name(&config.default_tab);
-        let live2d_tex_key = config.live2d_pixel_res.clamp(40, 120);
         Self {
             config,
             active_route: initial_route,
@@ -198,7 +197,7 @@ impl AppState {
             overview_popup: None,
             live2d_rgba: None,
             live2d_textures: Vec::new(),
-            live2d_tex_key,
+            live2d_tex_key: 0,
             live2d_look: [0.0, 0.0],
             live2d_poke_amp: 0.0,
             live2d_manual_blink_at: None,

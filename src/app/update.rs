@@ -11,9 +11,12 @@ use crate::services::github_service::{
 use crate::services::mascot_service::{
     load_default_mascot_frames, load_mascot_frames, pick_mascot_file_dialog,
 };
-use crate::services::music_service::{pick_folder_dialog, pick_music_folder_dialog, MusicPlayer};
+use crate::services::music_service::{
+    pick_folder_dialog, pick_music_folder_dialog, DialogueVoicePlayer, MusicPlayer,
+};
 use crate::services::process_service::BotRunner;
 use crate::ui::effects::UiEffects;
+use crate::ui::views::overview::LIVE2D_VOICE_CLIPS;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -26,6 +29,7 @@ pub fn handle_message(
     db: &DbWorker,
     runner: &mut BotRunner,
     music: &mut MusicPlayer,
+    voice_player: &DialogueVoicePlayer,
     effects: &mut UiEffects,
     update_tx: &Sender<Result<ReleaseInfo, String>>,
     dialog_tx: &Sender<DialogResult>,
@@ -186,10 +190,12 @@ pub fn handle_message(
         AppMessage::CloseOverviewPopup => {
             state.overview_popup = None;
         }
-        AppMessage::SetLive2dPixelRes(res) => {
-            state.config.live2d_pixel_res = res.clamp(40, 120);
-            state.live2d_textures.clear();
-            let _ = state.config.save();
+        AppMessage::PlayLive2dVoice(idx) => {
+            if !LIVE2D_VOICE_CLIPS.is_empty() {
+                let clip_idx = idx % LIVE2D_VOICE_CLIPS.len();
+                let vol = state.config.music_volume.max(0.75).clamp(0.0, 1.0);
+                voice_player.play_bytes(clip_idx, LIVE2D_VOICE_CLIPS[clip_idx], vol);
+            }
         }
         AppMessage::ClearLogs => {
             runner.clear_logs();

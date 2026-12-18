@@ -602,6 +602,114 @@ fn spawn_audio_process(path: &Path, volume: f32, start_secs: f64) -> std::io::Re
     }
 }
 
+/// Lightweight one-shot audio player for bundled Tahucchi dialogue voice clips.
+/// Runs independently of `MusicPlayer` so poking Tahucchi never restarts background BGM.
+pub struct DialogueVoicePlayer {
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+impl DialogueVoicePlayer {
+    pub fn new() -> Self {
+        Self {
+            child: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn play_bytes(&self, clip_idx: usize, bytes: &[u8], volume: f32) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.stop();
+
+        let temp_path = std::env::temp_dir().join(format!("tahu_voice_{clip_idx}.m4a"));
+        let needs_write = match fs::metadata(&temp_path) {
+            Ok(meta) => meta.len() != bytes.len() as u64,
+            Err(_) => true,
+        };
+        if needs_write && fs::write(&temp_path, bytes).is_err() {
+            return;
+        }
+
+        if let Ok(proc_child) = spawn_one_shot_voice(&temp_path, volume) {
+            if let Ok(mut guard) = self.child.lock() {
+                *guard = Some(proc_child);
+            }
+        }
+    }
+
+    pub fn stop(&self) {
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(mut c) = guard.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+}
+
+impl Default for DialogueVoicePlayer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for DialogueVoicePlayer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn spawn_one_shot_voice(path: &Path, volume: f32) -> std::io::Result<Child> {
+    let vol = volume.clamp(0.0, 1.0);
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("afplay")
+            .args(["-v", &format!("{vol:.3}")])
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = r#"
+Add-Type -AssemblyName PresentationCore
+$mp = New-Object System.Windows.Media.MediaPlayer
+$mp.Open([Uri]$env:TAHU_VOICE_PATH)
+$vol = 0.75
+[double]::TryParse($env:TAHU_VOICE_VOL, [ref]$vol) | Out-Null
+$mp.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $vol))
+$mp.Play()
+Start-Sleep -Milliseconds 150
+$waited = 0
+while ($waited -lt 120) {
+    $dur = if ($mp.NaturalDuration.HasTimeSpan) { $mp.NaturalDuration.TimeSpan.TotalSeconds } else { 0.0 }
+    if ($dur -gt 0.1 -and $mp.Position.TotalSeconds -ge ($dur - 0.05)) { break }
+    Start-Sleep -Milliseconds 100
+    $waited += 1
+}
+$mp.Stop(); $mp.Close()
+"#;
+        Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .env("TAHU_VOICE_PATH", path)
+            .env("TAHU_VOICE_VOL", format!("{vol:.3}"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = vol;
+        Command::new("ffplay")
+            .args(["-nodisp", "-autoexit", "-loglevel", "quiet"])
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

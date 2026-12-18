@@ -13,13 +13,22 @@ use std::collections::VecDeque;
 use std::time::Instant;
 
 const LIVE2D_PORTRAIT_PNG: &[u8] = include_bytes!("../../../assets/tahucchi_live2d.png");
+pub(crate) const LIVE2D_PIXEL_RES: u32 = 50;
+
+pub(crate) const LIVE2D_VOICE_CLIPS: &[&[u8]] = &[
+    include_bytes!("../../../assets/voices/line_0.m4a"),
+    include_bytes!("../../../assets/voices/line_1.m4a"),
+    include_bytes!("../../../assets/voices/line_2.m4a"),
+    include_bytes!("../../../assets/voices/line_3.m4a"),
+    include_bytes!("../../../assets/voices/line_4.m4a"),
+];
 
 const LIVE2D_SPEECHES: &[&str] = &[
-    "Move your mouse near me or click to poke!",
+    "Move your mouse near me, or click to poke!",
     "All tokens & chats synced cleanly~",
     "Hey!! Careful poking my cheeks!",
     "Feeling playful today~",
-    "Scroll down for stats or open the bottom docks anytime!",
+    "Scroll down for stats, or open the bottom docks anytime!",
 ];
 
 // --- OVERVIEW VIEW ---
@@ -191,26 +200,6 @@ fn render_live2d_hero(
             if secondary_pill_btn(ui, theme, "Test Blink", true).clicked() {
                 state.live2d_manual_blink_at = Some(Instant::now());
             }
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let mut px_res = state.config.live2d_pixel_res.clamp(40, 120);
-                ui.label(
-                    RichText::new(format!("{px_res}px"))
-                        .font(FontId::proportional(11.5))
-                        .color(theme.text_secondary),
-                );
-                if ui
-                    .add(egui::Slider::new(&mut px_res, 40..=120).show_value(false))
-                    .changed()
-                {
-                    messages.push(AppMessage::SetLive2dPixelRes(px_res));
-                }
-                ui.label(
-                    RichText::new("Grid:")
-                        .font(FontId::proportional(11.5))
-                        .color(theme.text_secondary),
-                );
-            });
         });
 
         ui.add_space(8.0);
@@ -261,6 +250,7 @@ fn render_live2d_hero(
                 if resp.clicked() {
                     state.live2d_poke_amp = 1.0;
                     state.live2d_speech_idx = (state.live2d_speech_idx + 1) % LIVE2D_SPEECHES.len();
+                    messages.push(AppMessage::PlayLive2dVoice(state.live2d_speech_idx));
                     let origin = resp.interact_pointer_pos().unwrap_or(stage_rect.center());
                     for i in 0..10 {
                         let ang = (std::f32::consts::TAU * i as f32) / 10.0 + (i as f32) * 0.13;
@@ -537,6 +527,15 @@ pub(crate) fn detect_eye_mask(
         }
     }
 
+    // Prune isolated eyebrow/lash overhang pixels along the upper search boundary
+    if y0 + 1 <= y1 {
+        for x in x0..=x1 {
+            if mask[y0 * w + x] && !mask[(y0 + 1) * w + x] {
+                mask[y0 * w + x] = false;
+            }
+        }
+    }
+
     mask
 }
 
@@ -599,7 +598,7 @@ fn paint_eye_mask_blink(
         let u = ((x as f32 - mid_x) / half_w).clamp(-1.0, 1.0);
         let arch = (1.0 - u * u).max(0.0);
         let curve_dip = if happy_poke {
-            -eye_h * 0.12 * blink_amt
+            -eye_h * 0.16 * blink_amt
         } else {
             eye_h * 0.08 * blink_amt
         };
@@ -612,7 +611,7 @@ fn paint_eye_mask_blink(
             (eye_bot as f32 - eye_h * 0.30 * blink_amt * arch.powf(0.75))
                 .clamp(upper_y, eye_bot as f32)
         };
-        let lash_y = upper_y.round() as usize;
+        let lash_y = (upper_y.round() as isize).clamp(eye_top as isize, eye_bot as isize) as usize;
 
         for y in eye_top..=eye_bot {
             if !mask[y * w + x] {
@@ -692,7 +691,7 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
         }
     }
 
-    let wanted_key = state.config.live2d_pixel_res.clamp(40, 120);
+    let wanted_key = LIVE2D_PIXEL_RES;
     if !state.live2d_textures.is_empty() && state.live2d_tex_key == wanted_key {
         return;
     }
@@ -714,8 +713,8 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
         }
     }
 
-    let left_mask = detect_eye_mask(&base_rgba, w, h, 0.365, 0.48, 0.29, 0.44, 0.375, 0.57);
-    let right_mask = detect_eye_mask(&base_rgba, w, h, 0.625, 0.48, 0.55, 0.71, 0.375, 0.57);
+    let left_mask = detect_eye_mask(&base_rgba, w, h, 0.365, 0.48, 0.315, 0.43, 0.38, 0.57);
+    let right_mask = detect_eye_mask(&base_rgba, w, h, 0.625, 0.48, 0.56, 0.70, 0.38, 0.57);
 
     let specs = [
         (0.0_f32, false),
@@ -1127,14 +1126,22 @@ fn render_local_console(ui: &mut Ui, runner: &BotRunner, theme: &ThemePalette) {
 
 #[cfg(test)]
 mod tests {
-    use super::{bake_blink_frame, detect_eye_mask, ease_blink, LIVE2D_PORTRAIT_PNG};
+    use super::{
+        bake_blink_frame, detect_eye_mask, ease_blink, LIVE2D_PIXEL_RES, LIVE2D_PORTRAIT_PNG,
+        LIVE2D_SPEECHES, LIVE2D_VOICE_CLIPS,
+    };
 
     #[test]
-    fn live2d_portrait_asset_decodes_cleanly() {
+    fn live2d_portrait_and_voice_assets_decode_cleanly() {
         let img = image::load_from_memory(LIVE2D_PORTRAIT_PNG)
             .expect("bundled tahucchi_live2d.png should decode");
         assert_eq!(img.width(), 560);
         assert_eq!(img.height(), 280);
+        assert_eq!(LIVE2D_PIXEL_RES, 50);
+        assert_eq!(LIVE2D_VOICE_CLIPS.len(), LIVE2D_SPEECHES.len());
+        for (i, clip) in LIVE2D_VOICE_CLIPS.iter().enumerate() {
+            assert!(!clip.is_empty(), "voice clip {i} should not be empty");
+        }
     }
 
     #[test]
@@ -1154,44 +1161,46 @@ mod tests {
         let (sw, sh) = (decoded.width() as usize, decoded.height() as usize);
         let src_raw = decoded.into_raw();
 
-        for target_h in [48usize, 84usize] {
-            let (w, h) = (target_h * 2, target_h);
-            let mut small = vec![0u8; w * h * 4];
-            for y in 0..h {
-                let sy = (y * sh) / h;
-                for x in 0..w {
-                    let sx = (x * sw) / w;
-                    let si = (sy * sw + sx) * 4;
-                    let di = (y * w + x) * 4;
-                    small[di..di + 4].copy_from_slice(&src_raw[si..si + 4]);
-                }
+        let h = LIVE2D_PIXEL_RES as usize;
+        let w = (sw * h) / sh;
+        let mut small = vec![0u8; w * h * 4];
+        for y in 0..h {
+            let sy = (y * sh) / h;
+            for x in 0..w {
+                let sx = (x * sw) / w;
+                let si = (sy * sw + sx) * 4;
+                let di = (y * w + x) * 4;
+                small[di..di + 4].copy_from_slice(&src_raw[si..si + 4]);
             }
-
-            let left = detect_eye_mask(&small, w, h, 0.365, 0.48, 0.29, 0.44, 0.375, 0.57);
-            let right = detect_eye_mask(&small, w, h, 0.625, 0.48, 0.55, 0.71, 0.375, 0.57);
-            let min_count = if target_h == 48 { 40 } else { 80 };
-            assert!(left.iter().filter(|&&m| m).count() > min_count);
-            assert!(right.iter().filter(|&&m| m).count() > min_count);
-
-            if target_h == 48 {
-                let eyebrow_row_end = 18 * w;
-                assert!(left[..eyebrow_row_end].iter().all(|&m| !m));
-                assert!(right[..eyebrow_row_end].iter().all(|&m| !m));
-            }
-
-            let closed = bake_blink_frame(&small, w, h, &left, &right, 1.0, false);
-            let mut changed = 0usize;
-            for idx in 0..(w * h) {
-                let p = idx * 4;
-                if closed[p..p + 4] != small[p..p + 4] {
-                    assert!(left[idx] || right[idx], "blink modified pixel outside eye masks");
-                    let is_lash = closed[p] == 0x47 && closed[p + 1] == 0x30 && closed[p + 2] == 0x2C;
-                    let is_skin = closed[p] > 180;
-                    assert!(is_lash || is_skin, "unexpected pixel inside closed eye");
-                    changed += 1;
-                }
-            }
-            assert!(changed > min_count);
         }
+
+        let left = detect_eye_mask(&small, w, h, 0.365, 0.48, 0.315, 0.43, 0.38, 0.57);
+        let right = detect_eye_mask(&small, w, h, 0.625, 0.48, 0.56, 0.70, 0.38, 0.57);
+        assert!(left.iter().filter(|&&m| m).count() > 60);
+        assert!(right.iter().filter(|&&m| m).count() > 60);
+
+        // Verify eyebrows and left eyebrow tail (x <= 30, y <= 20) are completely excluded
+        let eyebrow_row_end = 19 * w;
+        assert!(left[..eyebrow_row_end].iter().all(|&m| !m));
+        assert!(right[..eyebrow_row_end].iter().all(|&m| !m));
+        for y in 0..=20 {
+            for x in 0..=30 {
+                assert!(!left[y * w + x], "left brow tail leaked at ({x},{y})");
+            }
+        }
+
+        let closed = bake_blink_frame(&small, w, h, &left, &right, 1.0, false);
+        let mut changed = 0usize;
+        for idx in 0..(w * h) {
+            let p = idx * 4;
+            if closed[p..p + 4] != small[p..p + 4] {
+                assert!(left[idx] || right[idx], "blink modified pixel outside eye masks");
+                let is_lash = closed[p] == 0x47 && closed[p + 1] == 0x30 && closed[p + 2] == 0x2C;
+                let is_skin = closed[p] > 180;
+                assert!(is_lash || is_skin, "unexpected pixel inside closed eye");
+                changed += 1;
+            }
+        }
+        assert!(changed > 60);
     }
 }

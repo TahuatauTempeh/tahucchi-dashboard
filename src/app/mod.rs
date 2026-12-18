@@ -5,7 +5,7 @@ pub mod update;
 use crate::services::config_service::{find_env_value, load_env_file, AppConfig};
 use crate::services::db_repository::{DbCommand, DbEvent, DbWorker};
 use crate::services::github_service::{check_latest_release, ReleaseInfo};
-use crate::services::music_service::MusicPlayer;
+use crate::services::music_service::{DialogueVoicePlayer, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui;
 use crate::ui::effects::UiEffects;
@@ -29,6 +29,7 @@ pub struct TahucchiDashboardApp {
     db: DbWorker,
     runner: BotRunner,
     music: MusicPlayer,
+    voice_player: DialogueVoicePlayer,
     effects: UiEffects,
     update_tx: Sender<Result<ReleaseInfo, String>>,
     update_rx: Receiver<Result<ReleaseInfo, String>>,
@@ -67,6 +68,7 @@ impl TahucchiDashboardApp {
             db,
             runner: BotRunner::new(),
             music,
+            voice_player: DialogueVoicePlayer::new(),
             effects,
             update_tx,
             update_rx,
@@ -192,6 +194,7 @@ impl eframe::App for TahucchiDashboardApp {
                 &self.db,
                 &mut self.runner,
                 &mut self.music,
+                &self.voice_player,
                 &mut self.effects,
                 &self.update_tx,
                 &self.dialog_tx,
