@@ -12,11 +12,11 @@ use crate::services::mascot_service::{
     load_default_mascot_frames, load_mascot_frames, pick_mascot_file_dialog,
 };
 use crate::services::music_service::{
-    pick_folder_dialog, pick_music_folder_dialog, DialogueVoicePlayer, MusicPlayer,
+    pick_folder_dialog, pick_music_folder_dialog, play_sfx_bytes, DialogueVoicePlayer, MusicPlayer,
 };
 use crate::services::process_service::BotRunner;
 use crate::ui::effects::UiEffects;
-use crate::ui::views::overview::LIVE2D_VOICE_CLIPS;
+use crate::ui::views::overview::{LIVE2D_ANNOYED_SFX, LIVE2D_POKE_SFX, LIVE2D_VOICE_CLIPS};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -204,6 +204,16 @@ pub fn handle_message(
         }
         AppMessage::CloseOverviewPopup => {
             state.overview_popup = None;
+        }
+        AppMessage::PlayPokeSfx { annoyed } => {
+            let vol = state.config.effective_sound_volume();
+            if vol > 0.001 {
+                if annoyed {
+                    play_sfx_bytes("annoyed", LIVE2D_ANNOYED_SFX, vol);
+                } else {
+                    play_sfx_bytes("poke", LIVE2D_POKE_SFX, vol);
+                }
+            }
         }
         AppMessage::PlayLive2dVoice(idx) => {
             if !LIVE2D_VOICE_CLIPS.is_empty() {

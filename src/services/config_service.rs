@@ -237,7 +237,6 @@ impl AppConfig {
         (self.master_volume * self.voice_volume).clamp(0.0, 1.0)
     }
 
-    #[allow(dead_code)]
     pub fn effective_sound_volume(&self) -> f32 {
         (self.master_volume * self.sound_volume).clamp(0.0, 1.0)
     }

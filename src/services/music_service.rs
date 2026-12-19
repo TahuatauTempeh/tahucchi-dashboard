@@ -728,6 +728,71 @@ fn spawn_live_voice_process(path: &Path, gain: f32) -> std::io::Result<Child> {
     }
 }
 
+/// Plays a short bundled WAV sound effect fire-and-forget at perceptual `volume`
+/// without interrupting `MusicPlayer` or `DialogueVoicePlayer`.
+pub fn play_sfx_bytes(clip_name: &str, bytes: &[u8], volume: f32) {
+    if bytes.is_empty() || volume <= 0.001 {
+        return;
+    }
+    let temp_path = std::env::temp_dir().join(format!("tahu_sfx_{clip_name}.wav"));
+    let needs_write = match fs::metadata(&temp_path) {
+        Ok(meta) => meta.len() != bytes.len() as u64,
+        Err(_) => true,
+    };
+    if needs_write && fs::write(&temp_path, bytes).is_err() {
+        return;
+    }
+
+    let gain = perceptual_gain(volume);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("afplay")
+            .args(["-v", &format!("{gain:.3}")])
+            .arg(&temp_path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = r#"
+Add-Type -AssemblyName PresentationCore
+$mp = New-Object System.Windows.Media.MediaPlayer
+$mp.Open([Uri]$env:TAHU_SFX_PATH)
+$vol = 0.7
+[double]::TryParse($env:TAHU_SFX_VOL, [ref]$vol) | Out-Null
+$mp.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $vol))
+$mp.Play()
+Start-Sleep -Milliseconds 450
+$mp.Stop(); $mp.Close()
+"#;
+        let _ = Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .env("TAHU_SFX_PATH", &temp_path)
+            .env("TAHU_SFX_VOL", format!("{gain:.3}"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = gain;
+        let _ = Command::new("ffplay")
+            .args(["-nodisp", "-autoexit", "-loglevel", "quiet"])
+            .arg(&temp_path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .or_else(|_| {
+                Command::new("aplay")
+                    .arg(&temp_path)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+            });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
