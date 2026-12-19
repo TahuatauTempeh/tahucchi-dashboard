@@ -37,6 +37,7 @@ pub enum AppMessage {
     StopBot,
     ToggleOverviewPopup(OverviewPopup),
     CloseOverviewPopup,
+    PlayPokeSfx { annoyed: bool },
     PlayLive2dVoice(usize),
     ClearLogs,
     SelectCustomizeSection(CustomizeSection),

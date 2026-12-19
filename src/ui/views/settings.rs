@@ -112,13 +112,16 @@ pub fn render(
                     ui.add_space(4.0);
 
                     let mut sound = state.config.sound_volume;
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(format!("Sound (SFX) ({:.0}%):", sound * 100.0));
                         if ui
                             .add(egui::Slider::new(&mut sound, 0.0..=1.0).show_value(false))
                             .changed()
                         {
                             messages.push(AppMessage::SetSoundVolume(sound));
+                        }
+                        if secondary_pill_btn(ui, theme, "Test", true).clicked() {
+                            messages.push(AppMessage::PlayPokeSfx { annoyed: false });
                         }
                     });
                     ui.add_space(4.0);
