@@ -178,6 +178,53 @@ pub fn resolve_user_profile(bot_token: &str, user_id: &str) -> Option<DiscordUse
     })
 }
 
+/// Fetch the bot's own Discord profile (`@me`) including its 128px PNG avatar using the Bot token.
+pub fn resolve_bot_profile(bot_token: &str) -> Option<DiscordUserMeta> {
+    let token = bot_token.trim();
+    if token.is_empty() {
+        return None;
+    }
+
+    let body = https_get("discord.com", "/api/v10/users/@me", Some(token))?;
+    let body_str = std::str::from_utf8(&body).ok()?;
+    let (user_id, parsed) = parse_bot_me_json(body_str)?;
+
+    let avatar_path = match parsed.avatar_hash.as_deref() {
+        Some(hash) if !hash.is_empty() => format!("/avatars/{user_id}/{hash}.png?size=128"),
+        _ => {
+            let idx = (user_id.parse::<u64>().unwrap_or(0) >> 22) % 6;
+            format!("/embed/avatars/{idx}.png")
+        }
+    };
+
+    let avatar_rgba = https_get("cdn.discordapp.com", &avatar_path, None).and_then(|png| {
+        let img = image::load_from_memory_with_format(&png, ImageFormat::Png).ok()?;
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        Some((w as usize, h as usize, rgba.into_raw()))
+    });
+
+    Some(DiscordUserMeta {
+        display_name: parsed.display_name,
+        username: parsed.username,
+        is_bot: parsed.is_bot,
+        accent_color: parsed.accent_color,
+        avatar_rgba,
+    })
+}
+
+pub fn parse_bot_me_json(json_str: &str) -> Option<(String, ParsedDiscordUser)> {
+    let v: Value = serde_json::from_str(json_str).ok()?;
+    let id = v
+        .get("id")
+        .and_then(|s| s.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let parsed = parse_user_meta_json(json_str)?;
+    Some((id, parsed))
+}
+
 pub fn decode_chunked(mut data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     loop {
@@ -395,5 +442,15 @@ mod tests {
         assert!(!parsed.is_bot);
         assert_eq!(parsed.accent_color, Some([0xe5, 0x6e, 0x41]));
         assert_eq!(parsed.avatar_hash.as_deref(), Some("a_deadbeef"));
+    }
+
+    #[test]
+    fn parses_bot_me_json() {
+        let raw = r#"{"id":"987654321","username":"Tahucchi","bot":true,"avatar":"abc123"}"#;
+        let (id, parsed) = parse_bot_me_json(raw).unwrap();
+        assert_eq!(id, "987654321");
+        assert_eq!(parsed.username.as_deref(), Some("Tahucchi"));
+        assert!(parsed.is_bot);
+        assert_eq!(parsed.avatar_hash.as_deref(), Some("abc123"));
     }
 }

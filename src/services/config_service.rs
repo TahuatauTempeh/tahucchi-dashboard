@@ -54,6 +54,18 @@ fn default_custom_pixel_cursor() -> bool {
     true
 }
 
+fn default_chat_mode() -> String {
+    "cloud".to_string()
+}
+
+fn default_chat_show_timestamps() -> bool {
+    true
+}
+
+fn default_chat_play_sfx() -> bool {
+    true
+}
+
 // --- APP CONFIGURATION ---
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -94,6 +106,14 @@ pub struct AppConfig {
     pub voice_volume: f32,
     #[serde(default = "default_music_volume")]
     pub music_volume: f32,
+    #[serde(default = "default_chat_mode")]
+    pub chat_mode: String,
+    #[serde(default)]
+    pub chat_show_details: bool,
+    #[serde(default = "default_chat_show_timestamps")]
+    pub chat_show_timestamps: bool,
+    #[serde(default = "default_chat_play_sfx")]
+    pub chat_play_sfx: bool,
 }
 
 impl Default for AppConfig {
@@ -121,6 +141,10 @@ impl Default for AppConfig {
             sound_volume: default_sound_volume(),
             voice_volume: default_voice_volume(),
             music_volume: default_music_volume(),
+            chat_mode: default_chat_mode(),
+            chat_show_details: false,
+            chat_show_timestamps: default_chat_show_timestamps(),
+            chat_play_sfx: default_chat_play_sfx(),
         }
     }
 }

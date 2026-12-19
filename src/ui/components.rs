@@ -1,3 +1,5 @@
+use crate::app::message::AppMessage;
+use crate::app::state::{AppState, Route};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, Response, RichText, Sense,
@@ -192,92 +194,322 @@ pub fn draw_kpi_card(
     });
 }
 
-pub fn segmented_nav(
-    ui: &mut Ui,
+/// Renders the left-edge semi-circle radial tab switcher with a live mouse-tracking wedge highlight.
+pub fn render_radial_nav(
+    ctx: &egui::Context,
+    state: &mut AppState,
     theme: &ThemePalette,
-    tabs: &[&str],
-    active_idx: Option<usize>,
-) -> Option<usize> {
-    let count = tabs.len().max(1);
-    let track_width = 390.0_f32;
-    let track_height = 34.0_f32;
-    let pad = 4.0_f32;
-
-    let (track_rect, _) =
-        ui.allocate_exact_size(Vec2::new(track_width, track_height), Sense::hover());
-
-    ui.painter()
-        .rect_filled(track_rect, CornerRadius::same(17), theme.nav_track_bg);
-    ui.painter().rect_stroke(
-        track_rect,
-        CornerRadius::same(17),
-        Stroke::new(1.0_f32, theme.nav_track_border),
-        StrokeKind::Inside,
-    );
-
-    let inner_w = track_rect.width() - pad * 2.0;
-    let slot_w = inner_w / count as f32;
-
-    if let Some(active) = active_idx {
-        let anim_x = ui.ctx().animate_value_with_time(
-            egui::Id::new("pebble_seg_nav_idx"),
-            active as f32,
-            0.18,
-        );
-
-        let ind_x = track_rect.left() + pad + anim_x * slot_w;
-        let ind_rect = Rect::from_min_size(
-            Pos2::new(ind_x, track_rect.top() + pad),
-            Vec2::new(slot_w, track_height - pad * 2.0),
-        );
-        ui.painter()
-            .rect_filled(ind_rect, CornerRadius::same(13), theme.nav_active_bg);
-        ui.painter().rect_stroke(
-            ind_rect,
-            CornerRadius::same(13),
-            Stroke::new(1.0_f32, theme.nav_active_border),
-            StrokeKind::Inside,
-        );
+    messages: &mut Vec<AppMessage>,
+) {
+    let target = if state.radial_nav_open { 1.0_f32 } else { 0.0_f32 };
+    state.radial_anim += (target - state.radial_anim) * 0.24;
+    if (target - state.radial_anim).abs() < 0.005 {
+        state.radial_anim = target;
     }
 
-    let mut clicked = None;
-    for (idx, label) in tabs.iter().enumerate() {
-        let slot_rect = Rect::from_min_size(
-            Pos2::new(
-                track_rect.left() + pad + idx as f32 * slot_w,
-                track_rect.top() + pad,
-            ),
-            Vec2::new(slot_w, track_height - pad * 2.0),
-        );
-        let resp = ui.interact(
-            slot_rect,
-            egui::Id::new(("pebble_seg_tab", idx)),
-            Sense::click(),
-        );
-        if resp.clicked() {
-            clicked = Some(idx);
-        }
-        let fg = if active_idx == Some(idx) {
-            theme.nav_active_fg
-        } else if resp.hovered() {
-            theme.nav_active_fg.gamma_multiply(0.9)
+    if state.radial_nav_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        messages.push(AppMessage::CloseRadialNav);
+    }
+
+    let screen = ctx.screen_rect();
+    let hub = Pos2::new(screen.left(), screen.center().y);
+    let anim = state.radial_anim;
+
+    // 1. Translucent scrim while open (click outside to close)
+    if anim > 0.02 {
+        egui::Area::new(egui::Id::new("radial_nav_scrim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                let alpha = (anim * if theme.is_dark { 120.0 } else { 52.0 }) as u8;
+                let scrim_col = Color32::from_rgba_unmultiplied(
+                    theme.text_primary.r(),
+                    theme.text_primary.g(),
+                    theme.text_primary.b(),
+                    alpha,
+                );
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, scrim_col);
+                if resp.clicked() && state.radial_nav_open {
+                    messages.push(AppMessage::CloseRadialNav);
+                }
+            });
+    }
+
+    // 2. Expanded semi-circle backdrop ring + live directional wedge + fanned tab pills
+    if anim > 0.02 {
+        let angles_deg: [f32; 5] = [-60.0, -30.0, 0.0, 30.0, 60.0];
+        let icons: [&str; 5] = ["[O]", "[C]", "[*]", "[#]", "[%]"];
+        let outer_r = 178.0 * anim;
+        let inner_r = 56.0;
+        let item_r = 136.0 * anim;
+
+        // Compute which slice the mouse is pointing at
+        let pointed_idx: Option<usize> = if state.radial_nav_open {
+            ctx.pointer_hover_pos().and_then(|ptr| {
+                let dx = ptr.x - hub.x;
+                let dy = ptr.y - hub.y;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dx < -8.0 || dist < 42.0 || dist > 235.0 {
+                    return None;
+                }
+                let deg = dy.atan2(dx).to_degrees();
+                if !(-86.0..=86.0).contains(&deg) {
+                    return None;
+                }
+                angles_deg
+                    .iter()
+                    .enumerate()
+                    .min_by(|a, b| (deg - *a.1).abs().total_cmp(&(deg - *b.1).abs()))
+                    .map(|(i, _)| i)
+            })
         } else {
-            theme.nav_inactive_fg
+            None
         };
-        let galley =
-            ui.painter()
-                .layout_no_wrap((*label).to_owned(), FontId::proportional(12.5), fg);
-        ui.painter().galley(
-            Pos2::new(
-                slot_rect.center().x - galley.size().x * 0.5,
-                slot_rect.center().y - galley.size().y * 0.5,
-            ),
-            galley,
-            fg,
-        );
+
+        let area_size = Vec2::new(235.0, 380.0);
+        egui::Area::new(egui::Id::new("radial_nav_arc"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::new(hub.x, hub.y - area_size.y * 0.5))
+            .show(ctx, |ui| {
+                let (arc_rect, arc_resp) = ui.allocate_exact_size(area_size, Sense::click());
+                let painter = ui.painter_at(arc_rect);
+
+                // Semi-circle backdrop disc
+                let disc_col = Color32::from_rgba_unmultiplied(
+                    theme.bg_sidebar.r(),
+                    theme.bg_sidebar.g(),
+                    theme.bg_sidebar.b(),
+                    (anim * 238.0) as u8,
+                );
+                let ring_stroke = Stroke::new(1.5_f32, theme.border.gamma_multiply(anim));
+                let mut disc_pts = Vec::with_capacity(38);
+                disc_pts.push(hub);
+                for step in 0..=36 {
+                    let a = (-90.0_f32 + (step as f32) * 5.0).to_radians();
+                    disc_pts.push(Pos2::new(hub.x + a.cos() * outer_r, hub.y + a.sin() * outer_r));
+                }
+                painter.add(egui::Shape::convex_polygon(disc_pts, disc_col, ring_stroke));
+
+                // Subtle inner dashed guide arc
+                let guide_r = (outer_r - 24.0).max(inner_r);
+                for step in 0..24 {
+                    if step % 2 == 1 {
+                        continue;
+                    }
+                    let a0 = (-84.0_f32 + step as f32 * 7.0).to_radians();
+                    let a1 = (-84.0_f32 + (step as f32 + 1.0) * 7.0).to_radians();
+                    painter.line_segment(
+                        [
+                            Pos2::new(hub.x + a0.cos() * guide_r, hub.y + a0.sin() * guide_r),
+                            Pos2::new(hub.x + a1.cos() * guide_r, hub.y + a1.sin() * guide_r),
+                        ],
+                        Stroke::new(1.0_f32, theme.accent.gamma_multiply(0.35 * anim)),
+                    );
+                }
+
+                // Live mouse-tracking 30° directional wedge highlight + guide ray
+                if let Some(pidx) = pointed_idx {
+                    let center_deg = angles_deg[pidx];
+                    let half_span = 15.0_f32;
+                    let segs = 12usize;
+                    let mut wedge = Vec::with_capacity((segs + 1) * 2);
+                    for s in 0..=segs {
+                        let a = (center_deg - half_span
+                            + (half_span * 2.0) * (s as f32 / segs as f32))
+                            .to_radians();
+                        wedge.push(Pos2::new(
+                            hub.x + a.cos() * (outer_r - 2.0),
+                            hub.y + a.sin() * (outer_r - 2.0),
+                        ));
+                    }
+                    for s in (0..=segs).rev() {
+                        let a = (center_deg - half_span
+                            + (half_span * 2.0) * (s as f32 / segs as f32))
+                            .to_radians();
+                        wedge.push(Pos2::new(
+                            hub.x + a.cos() * inner_r,
+                            hub.y + a.sin() * inner_r,
+                        ));
+                    }
+                    painter.add(egui::Shape::convex_polygon(
+                        wedge,
+                        theme.accent.gamma_multiply(0.24 * anim),
+                        Stroke::new(1.5_f32, theme.accent.gamma_multiply(0.65 * anim)),
+                    ));
+                    let center_rad = center_deg.to_radians();
+                    for dash in 0..8 {
+                        if dash % 2 == 1 {
+                            continue;
+                        }
+                        let r0 = inner_r + dash as f32 * 11.0;
+                        let r1 = (r0 + 7.0).min(item_r);
+                        painter.line_segment(
+                            [
+                                Pos2::new(hub.x + center_rad.cos() * r0, hub.y + center_rad.sin() * r0),
+                                Pos2::new(hub.x + center_rad.cos() * r1, hub.y + center_rad.sin() * r1),
+                            ],
+                            Stroke::new(1.5_f32, theme.accent.gamma_multiply(0.6 * anim)),
+                        );
+                    }
+                }
+
+                // Fanned tab pills
+                let active_nav = state.active_route.nav_index();
+                let mut item_clicked = None;
+                for (idx, deg) in angles_deg.iter().enumerate() {
+                    let rad = deg.to_radians();
+                    let cx = hub.x + rad.cos() * item_r;
+                    let cy = hub.y + rad.sin() * item_r;
+                    let is_active = active_nav == Some(idx);
+                    let is_pointed = pointed_idx == Some(idx);
+                    let label = format!("{} {}", icons[idx], Route::LABELS[idx]);
+                    let fg = if is_active {
+                        Color32::WHITE
+                    } else {
+                        theme.text_primary
+                    };
+                    let font_sz = if is_pointed { 12.0 } else { 11.0 };
+                    let galley = painter.layout_no_wrap(label, FontId::proportional(font_sz), fg);
+                    let pill_size = Vec2::new(galley.size().x + 20.0, 28.0);
+                    let pill_rect = Rect::from_center_size(Pos2::new(cx, cy), pill_size);
+
+                    let fill = if is_active {
+                        theme.accent.gamma_multiply(anim)
+                    } else if is_pointed {
+                        theme.select_bg.gamma_multiply(anim)
+                    } else {
+                        theme.bg_card.gamma_multiply(anim)
+                    };
+                    let border = if is_pointed || is_active {
+                        Stroke::new(2.0_f32, theme.accent.gamma_multiply(anim))
+                    } else {
+                        Stroke::new(1.0_f32, theme.border.gamma_multiply(anim))
+                    };
+                    if is_pointed {
+                        painter.rect_filled(
+                            pill_rect.expand(3.0),
+                            CornerRadius::same(16),
+                            theme.accent.gamma_multiply(0.18 * anim),
+                        );
+                    }
+                    painter.rect_filled(pill_rect, CornerRadius::same(14), fill);
+                    painter.rect_stroke(pill_rect, CornerRadius::same(14), border, StrokeKind::Inside);
+                    painter.galley(
+                        Pos2::new(
+                            pill_rect.center().x - galley.size().x * 0.5,
+                            pill_rect.center().y - galley.size().y * 0.5,
+                        ),
+                        galley,
+                        fg.gamma_multiply(anim),
+                    );
+
+                    let resp = ui.interact(
+                        pill_rect,
+                        egui::Id::new(("radial_tab_pill", idx)),
+                        Sense::click(),
+                    );
+                    if resp.clicked() {
+                        item_clicked = Some(idx);
+                    }
+                }
+
+                if let Some(idx) = item_clicked {
+                    messages.push(AppMessage::Navigate(Route::from_index(idx)));
+                    messages.push(AppMessage::CloseRadialNav);
+                } else if arc_resp.clicked() {
+                    if let Some(pidx) = pointed_idx {
+                        messages.push(AppMessage::Navigate(Route::from_index(pidx)));
+                        messages.push(AppMessage::CloseRadialNav);
+                    }
+                }
+            });
     }
 
-    clicked
+    // 3. Docked left-edge semi-circle trigger showing ONLY the active tab
+    let trig_w = if state.radial_nav_open { 56.0 } else { 52.0 };
+    let trig_h = 104.0;
+    egui::Area::new(egui::Id::new("radial_nav_trigger"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(Pos2::new(hub.x, hub.y - trig_h * 0.5))
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(trig_w, trig_h), Sense::click());
+            let hovered = resp.hovered();
+            let draw_w = if hovered { rect.width() + 4.0 } else { rect.width() };
+            let draw_rect = Rect::from_min_size(rect.min, Vec2::new(draw_w, rect.height()));
+            let corner = CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 52,
+                se: 52,
+            };
+            let fill = if state.radial_nav_open {
+                theme.accent
+            } else if hovered {
+                theme.select_bg
+            } else {
+                theme.bg_card
+            };
+            let fg = if state.radial_nav_open {
+                Color32::WHITE
+            } else {
+                theme.text_primary
+            };
+            ui.painter().rect_filled(draw_rect, corner, fill);
+            ui.painter().rect_stroke(
+                draw_rect,
+                corner,
+                Stroke::new(2.0_f32, theme.accent),
+                StrokeKind::Inside,
+            );
+            // Tiny radial indicator dot
+            ui.painter().circle_filled(
+                Pos2::new(draw_rect.left() + 8.0, draw_rect.top() + 18.0),
+                3.0,
+                if state.radial_nav_open {
+                    Color32::WHITE
+                } else {
+                    theme.accent
+                },
+            );
+
+            let active_label = state.active_route.label();
+            let short = match state.active_route {
+                Route::Overview => "OVR",
+                Route::Chats => "CHT",
+                Route::Customize => "CST",
+                Route::Servers => "SRV",
+                Route::Usage => "USG",
+                Route::Settings => "SET",
+            };
+            let galley = ui
+                .painter()
+                .layout_no_wrap(short.to_owned(), FontId::proportional(11.0), fg);
+            ui.painter().galley(
+                Pos2::new(
+                    draw_rect.center().x - galley.size().x * 0.5 - 2.0,
+                    draw_rect.center().y - galley.size().y * 0.5 - 7.0,
+                ),
+                galley,
+                fg,
+            );
+            let hint_txt = if state.radial_nav_open { "<" } else { ">" };
+            let h_galley = ui
+                .painter()
+                .layout_no_wrap(hint_txt.to_owned(), FontId::proportional(12.0), fg);
+            ui.painter().galley(
+                Pos2::new(
+                    draw_rect.center().x - h_galley.size().x * 0.5 - 2.0,
+                    draw_rect.center().y - h_galley.size().y * 0.5 + 10.0,
+                ),
+                h_galley,
+                fg,
+            );
+
+            if resp.on_hover_text(format!("Active: {active_label} — click to switch tabs")).clicked() {
+                messages.push(AppMessage::ToggleRadialNav);
+            }
+        });
 }
 
 pub fn gear_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Response {

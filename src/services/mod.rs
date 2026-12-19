@@ -1,3 +1,4 @@
+pub mod chat_service;
 pub mod config_service;
 pub mod db_repository;
 pub mod discord_api;

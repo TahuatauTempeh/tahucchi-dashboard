@@ -11,7 +11,7 @@ use crate::services::music_service::{format_mm_ss, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
     badge_pill, danger_pill_btn, gear_icon_btn, help_icon_btn, primary_pill_btn,
-    secondary_pill_btn, segmented_nav,
+    render_radial_nav, secondary_pill_btn,
 };
 use crate::ui::effects::UiEffects;
 use crate::ui::format::truncate_chars;
@@ -93,17 +93,6 @@ pub fn render(
                     palette.accent,
                     palette.accent,
                 );
-
-                let pad = ((ui.available_width() - 390.0 - 156.0) * 0.5).max(8.0);
-                ui.add_space(pad);
-                if let Some(next_idx) = segmented_nav(
-                    ui,
-                    palette,
-                    Route::LABELS,
-                    state.active_route.nav_index(),
-                ) {
-                    messages.push(AppMessage::Navigate(Route::from_index(next_idx)));
-                }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let in_settings = state.active_route == Route::Settings;
@@ -316,9 +305,12 @@ pub fn render(
     // --- 4. MAIN PAGE ROUTER ---
     egui::CentralPanel::default()
         .frame(
-            Frame::new()
-                .fill(palette.bg_app)
-                .inner_margin(Margin::same(16)),
+            Frame::new().fill(palette.bg_app).inner_margin(Margin {
+                left: 66,
+                right: 16,
+                top: 12,
+                bottom: 12,
+            }),
         )
         .show(ctx, |ui| {
             // Paint soft drifting background shapes behind the workspace cards
@@ -333,12 +325,16 @@ pub fn render(
                 Route::Overview => {
                     views::overview::render(ui, state, runner, palette, &mut messages);
                 }
+                Route::Chats => views::chats::render(ui, state, palette, &mut messages),
                 Route::Customize => views::customize::render(ui, state, palette, &mut messages),
                 Route::Servers => views::servers::render(ui, state, palette, &mut messages),
                 Route::Usage => views::usage::render(ui, state, palette, &mut messages),
                 Route::Settings => views::settings::render(ui, state, palette, &mut messages),
             }
         });
+
+    // --- 4b. LEFT-EDGE SEMI-CIRCLE RADIAL NAVIGATION ---
+    render_radial_nav(ctx, state, palette, &mut messages);
 
     // --- 5. PER-PAGE HELP POPUP ---
     if state.show_help_modal {
@@ -363,10 +359,18 @@ fn render_page_help_modal(
             "Overview Help",
             "Live snapshot of Tahucchi across cloud (Supabase) and your local Mac runner.",
             &[
-                "Top cards show live mood, today's API token count, total saved messages, and tracked users.",
-                "Switch between 'Cloud / DB Activity' (live saved chats) and 'Local Console' (stdout logs when running locally).",
-                "Click 'Forgive' on an active grudge to clear silent-treatment mode.",
-                "The bottom-right widget shows the dancing character GIF (or rotating 3D cube in Settings).",
+                "Click the semi-circle on the left edge to fan out radial tabs and switch sections.",
+                "Click Tahucchi on the hero stage to poke her (with SFX, annoyed reactions, and Japanese voice lines).",
+                "Scroll down for KPI cards and bottom pop-up docks (Cloud Logs, Console, Grudges, MC Worlds).",
+            ],
+        ),
+        Route::Chats => (
+            "Chats Help",
+            "Talk directly with Tahucchi inside the dashboard — synced to Supabase (#chats).",
+            &[
+                "Type normally to chat or run /mood, /memory, /persona, /stats, or /help.",
+                "Use Up / Down arrow keys in the prompt box to recall previous messages.",
+                "Configure Chat Mode (Direct API vs Local Ollama) and message details in Settings.",
             ],
         ),
         Route::Customize => (

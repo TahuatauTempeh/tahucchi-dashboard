@@ -85,6 +85,7 @@ pub struct DbSnapshot {
     pub channel_names: HashMap<String, String>,
     pub channel_guilds: HashMap<String, String>,
     pub discord_users: HashMap<String, DiscordUserMeta>,
+    pub bot_profile: Option<DiscordUserMeta>,
     pub guilds: Vec<DiscordGuild>,
 }
 

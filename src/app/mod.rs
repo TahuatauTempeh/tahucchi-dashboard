@@ -2,16 +2,19 @@ pub mod message;
 pub mod state;
 pub mod update;
 
+use crate::services::chat_service::ChatReplyResult;
 use crate::services::config_service::{find_env_value, load_env_file, AppConfig};
 use crate::services::db_repository::{DbCommand, DbEvent, DbWorker};
 use crate::services::github_service::{check_latest_release, ReleaseInfo};
-use crate::services::music_service::{DialogueVoicePlayer, MusicPlayer};
+use crate::services::music_service::{play_sfx_bytes, DialogueVoicePlayer, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui;
 use crate::ui::effects::UiEffects;
 use crate::ui::theme;
+use crate::ui::views::overview::LIVE2D_POKE_SFX;
+use chrono::Local;
 use eframe::egui;
-use state::{AppState, UpdateState};
+use state::{AppState, ChatUiEntry, ChatUiRole, UpdateState};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,6 +38,8 @@ pub struct TahucchiDashboardApp {
     update_rx: Receiver<Result<ReleaseInfo, String>>,
     dialog_tx: Sender<DialogResult>,
     dialog_rx: Receiver<DialogResult>,
+    chat_tx: Sender<Result<(String, ChatReplyResult), (String, String)>>,
+    chat_rx: Receiver<Result<(String, ChatReplyResult), (String, String)>>,
 }
 
 impl TahucchiDashboardApp {
@@ -52,6 +57,7 @@ impl TahucchiDashboardApp {
         // Kick off a background release check when the app opens
         let (update_tx, update_rx) = mpsc::channel();
         let (dialog_tx, dialog_rx) = mpsc::channel();
+        let (chat_tx, chat_rx) = mpsc::channel();
         let startup_tx = update_tx.clone();
         thread::spawn(move || {
             let _ = startup_tx.send(check_latest_release());
@@ -77,6 +83,8 @@ impl TahucchiDashboardApp {
             update_rx,
             dialog_tx,
             dialog_rx,
+            chat_tx,
+            chat_rx,
         }
     }
 
@@ -154,6 +162,54 @@ impl TahucchiDashboardApp {
             }
         }
 
+        while let Ok(res) = self.chat_rx.try_recv() {
+            self.state.chat_busy = false;
+            let now_hhmm = Local::now().format("%H:%M").to_string();
+            match res {
+                Ok((user_text, reply)) => {
+                    let total = reply.prompt_tokens + reply.completion_tokens;
+                    self.state.chat_session_tokens += total;
+                    let detail = format!("{} tok · {:.1}s", total, reply.elapsed_ms as f64 / 1000.0);
+                    let mood = if self.state.snapshot.mood.is_empty() {
+                        "warm".to_string()
+                    } else {
+                        self.state.snapshot.mood.clone()
+                    };
+                    self.state.chat_local_entries.push(ChatUiEntry {
+                        role: ChatUiRole::Assistant,
+                        content: reply.reply.clone(),
+                        timestamp: now_hhmm,
+                        mood,
+                        detail,
+                    });
+                    self.db.send(DbCommand::SaveChatTurn {
+                        channel_id: "chats".to_string(),
+                        user_content: user_text,
+                        assistant_content: reply.reply,
+                        provider: reply.provider,
+                        model: reply.model,
+                        prompt_tokens: reply.prompt_tokens,
+                        completion_tokens: reply.completion_tokens,
+                    });
+                    if self.state.config.chat_play_sfx {
+                        let vol = self.state.config.effective_sound_volume();
+                        if vol > 0.001 {
+                            play_sfx_bytes("poke", LIVE2D_POKE_SFX, vol);
+                        }
+                    }
+                }
+                Err((_user_text, err)) => {
+                    self.state.chat_local_entries.push(ChatUiEntry {
+                        role: ChatUiRole::System,
+                        content: format!("Reply failed: {err}"),
+                        timestamp: now_hhmm,
+                        mood: String::new(),
+                        detail: String::new(),
+                    });
+                }
+            }
+        }
+
         if let Some((_, _, at)) = &self.state.status_banner {
             if at.elapsed() > Duration::from_secs(6) {
                 self.state.status_banner = None;
@@ -174,7 +230,10 @@ impl eframe::App for TahucchiDashboardApp {
 
         // Keep smooth 30fps+ animation for the rotating 3D object / dancing GIF on Overview
         let is_running = self.runner.is_running();
-        if is_running || self.state.active_route == state::Route::Overview {
+        let animating = self.state.radial_nav_open
+            || (self.state.radial_anim > 0.005 && self.state.radial_anim < 0.995)
+            || self.state.chat_busy;
+        if is_running || animating || self.state.active_route == state::Route::Overview {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if self.music.playing && !self.music.paused {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -201,6 +260,7 @@ impl eframe::App for TahucchiDashboardApp {
                 &mut self.effects,
                 &self.update_tx,
                 &self.dialog_tx,
+                &self.chat_tx,
             );
         }
     }

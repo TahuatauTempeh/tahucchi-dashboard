@@ -5,6 +5,14 @@ use crate::app::state::{CustomizeSection, OverviewPopup, Route, ServerSubView, U
 #[derive(Clone, Debug)]
 pub enum AppMessage {
     Navigate(Route),
+    ToggleRadialNav,
+    CloseRadialNav,
+    ToggleChatRail,
+    SendChatMessage(String),
+    SetChatMode(String),
+    SetChatShowDetails(bool),
+    SetChatShowTimestamps(bool),
+    SetChatPlaySfx(bool),
     OpenSettingsSection(String),
     ToggleHelpModal,
     ToggleMusicDrawer,

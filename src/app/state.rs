@@ -10,21 +10,40 @@ use std::time::Instant;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
     Overview = 0,
-    Customize = 1,
-    Servers = 2,
-    Usage = 3,
-    Settings = 4,
+    Chats = 1,
+    Customize = 2,
+    Servers = 3,
+    Usage = 4,
+    Settings = 5,
 }
 
 impl Route {
     pub const ALL: &'static [Route] = &[
         Route::Overview,
+        Route::Chats,
         Route::Customize,
         Route::Servers,
         Route::Usage,
     ];
 
-    pub const LABELS: &'static [&'static str] = &["Overview", "Customize", "Servers", "Usage"];
+    pub const LABELS: &'static [&'static str] = &[
+        "Overview",
+        "Chats",
+        "Customize",
+        "Servers",
+        "Usage",
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Route::Overview => "Overview",
+            Route::Chats => "Chats",
+            Route::Customize => "Customize",
+            Route::Servers => "Servers",
+            Route::Usage => "Usage",
+            Route::Settings => "Settings",
+        }
+    }
 
     pub fn from_index(idx: usize) -> Self {
         Self::ALL.get(idx).copied().unwrap_or(Route::Overview)
@@ -32,6 +51,7 @@ impl Route {
 
     pub fn from_name(name: &str) -> Self {
         match name.trim() {
+            "Chats" | "Chat" | "Terminal" => Route::Chats,
             "Customize" => Route::Customize,
             "Servers" | "History" | "Profiles" => Route::Servers,
             "Usage" => Route::Usage,
@@ -42,12 +62,29 @@ impl Route {
     pub fn nav_index(self) -> Option<usize> {
         match self {
             Route::Overview => Some(0),
-            Route::Customize => Some(1),
-            Route::Servers => Some(2),
-            Route::Usage => Some(3),
+            Route::Chats => Some(1),
+            Route::Customize => Some(2),
+            Route::Servers => Some(3),
+            Route::Usage => Some(4),
             Route::Settings => None,
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ChatUiRole {
+    User,
+    Assistant,
+    System,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatUiEntry {
+    pub role: ChatUiRole,
+    pub content: String,
+    pub timestamp: String,
+    pub mood: String,
+    pub detail: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -137,6 +174,18 @@ pub struct AppState {
     pub avatar_textures: HashMap<String, egui::TextureHandle>,
     pub guild_icon_textures: HashMap<String, egui::TextureHandle>,
 
+    // Radial navigation & Chats view state
+    pub radial_nav_open: bool,
+    pub radial_anim: f32,
+    pub bot_avatar_texture: Option<egui::TextureHandle>,
+    pub chat_rail_open: bool,
+    pub chat_input: String,
+    pub chat_busy: bool,
+    pub chat_history_nav: Vec<String>,
+    pub chat_history_idx: usize,
+    pub chat_local_entries: Vec<ChatUiEntry>,
+    pub chat_session_tokens: i64,
+
     // Console, Live2D Hero & Pop-Up Dock state
     pub overview_popup: Option<OverviewPopup>,
     pub live2d_textures: Vec<egui::TextureHandle>,
@@ -197,6 +246,16 @@ impl AppState {
             avatar_textures: HashMap::new(),
             guild_icon_textures: HashMap::new(),
             auto_scroll_logs: true,
+            radial_nav_open: false,
+            radial_anim: 0.0,
+            bot_avatar_texture: None,
+            chat_rail_open: true,
+            chat_input: String::new(),
+            chat_busy: false,
+            chat_history_nav: Vec::new(),
+            chat_history_idx: 0,
+            chat_local_entries: Vec::new(),
+            chat_session_tokens: 0,
             overview_popup: None,
             live2d_textures: Vec::new(),
             live2d_frame_delays_ms: Vec::new(),

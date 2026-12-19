@@ -1,3 +1,4 @@
+pub mod chats;
 pub mod customize;
 pub mod history;
 pub mod overview;
