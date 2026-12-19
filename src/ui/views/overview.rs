@@ -729,7 +729,47 @@ pub(crate) fn detect_eye_mask(
     mask
 }
 
-/// Paints pixelated eyelids & lash line strictly within each detected eye mask.
+/// Marks non-skin eyebrow pixels inside a bounded facial window, excluding `eye_mask`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn detect_brow_mask(
+    rgba: &[u8],
+    eye_mask: &[bool],
+    w: usize,
+    h: usize,
+    x_min_f: f32,
+    x_max_f: f32,
+    y_min_f: f32,
+    y_max_f: f32,
+) -> Vec<bool> {
+    let mut mask = vec![false; w * h];
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 || eye_mask.len() < w * h {
+        return mask;
+    }
+
+    let x0 = ((w as f32 * x_min_f).floor() as isize).clamp(0, w as isize - 1) as usize;
+    let x1 = ((w as f32 * x_max_f).ceil() as isize).clamp(x0 as isize, w as isize - 1) as usize;
+    let y0 = ((h as f32 * y_min_f).round() as isize).clamp(0, h as isize - 1) as usize;
+    let y1 = ((h as f32 * y_max_f).round() as isize).clamp(y0 as isize, h as isize - 1) as usize;
+
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let idx = y * w + x;
+            if eye_mask[idx] {
+                continue;
+            }
+            let p = idx * 4;
+            let (r, b) = (rgba[p], rgba[p + 2]);
+            let is_skin = r > 170 && (r as i32 - b as i32) > 15;
+            if !is_skin {
+                mask[idx] = true;
+            }
+        }
+    }
+
+    mask
+}
+
+/// Paints pixelated eyelids, lash line, and synchronized eyebrow shifts for blink/poke/glare.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bake_blink_frame(
     base_rgba: &[u8],
@@ -737,6 +777,8 @@ pub(crate) fn bake_blink_frame(
     h: usize,
     left_mask: &[bool],
     right_mask: &[bool],
+    left_brow: &[bool],
+    right_brow: &[bool],
     blink_amt: f32,
     happy_poke: bool,
     annoyed: bool,
@@ -767,7 +809,117 @@ pub(crate) fn bake_blink_frame(
         annoyed,
         false,
     );
+    paint_brow_shift(
+        base_rgba,
+        &mut out,
+        w,
+        h,
+        left_brow,
+        blink_amt,
+        happy_poke,
+        annoyed,
+        true,
+    );
+    paint_brow_shift(
+        base_rgba,
+        &mut out,
+        w,
+        h,
+        right_brow,
+        blink_amt,
+        happy_poke,
+        annoyed,
+        false,
+    );
     out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_brow_shift(
+    src: &[u8],
+    dst: &mut [u8],
+    w: usize,
+    h: usize,
+    brow_mask: &[bool],
+    blink_amt: f32,
+    happy_poke: bool,
+    annoyed: bool,
+    is_left: bool,
+) {
+    let mut min_x = w;
+    let mut max_x = 0usize;
+    let mut found = false;
+
+    for y in 0..h {
+        for x in 0..w {
+            if brow_mask[y * w + x] {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                found = true;
+            }
+        }
+    }
+    if !found || min_x > max_x {
+        return;
+    }
+
+    let top_skin = sample_bridge_skin(src, w, h, [0xCE, 0xA4, 0xAE]);
+    let mid_x = (min_x + max_x) as f32 * 0.5;
+    let half_w = ((max_x - min_x) as f32 * 0.5).max(1.0);
+
+    let mut col_dy = vec![0isize; max_x - min_x + 1];
+    let mut any_move = false;
+    for x in min_x..=max_x {
+        let u = ((x as f32 - mid_x) / half_w).clamp(-1.0, 1.0);
+        let arch = (1.0 - u * u).max(0.0);
+        let dy = if annoyed {
+            let inward = if is_left {
+                (u + 1.0) * 0.5
+            } else {
+                (1.0 - u) * 0.5
+            };
+            (0.5 + 2.0 * inward).round() as isize
+        } else if happy_poke {
+            (2.0 * blink_amt - 1.0 * arch * blink_amt).round() as isize
+        } else {
+            (blink_amt * 3.5).round() as isize
+        };
+        if dy != 0 {
+            any_move = true;
+        }
+        col_dy[x - min_x] = dy;
+    }
+    if !any_move {
+        return;
+    }
+
+    // Pass 1: reveal forehead skin where original brow pixels move away
+    for y in 0..h {
+        for x in min_x..=max_x {
+            let idx = y * w + x;
+            if brow_mask[idx] && col_dy[x - min_x] != 0 {
+                let p = idx * 4;
+                dst[p] = top_skin[0];
+                dst[p + 1] = top_skin[1];
+                dst[p + 2] = top_skin[2];
+                dst[p + 3] = 255;
+            }
+        }
+    }
+
+    // Pass 2: stamp original brow pixels at their shifted vertical position
+    for y in 0..h {
+        for x in min_x..=max_x {
+            let idx = y * w + x;
+            if brow_mask[idx] {
+                let dy = col_dy[x - min_x];
+                let ny = (y as isize + dy).clamp(0, h as isize - 1) as usize;
+                let sp = idx * 4;
+                let dp = (ny * w + x) * 4;
+                dst[dp..dp + 4].copy_from_slice(&src[sp..sp + 4]);
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -942,6 +1094,8 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
 
     let left_mask = detect_eye_mask(&base_rgba, w, h, 0.365, 0.48, 0.315, 0.43, 0.38, 0.57);
     let right_mask = detect_eye_mask(&base_rgba, w, h, 0.625, 0.48, 0.56, 0.70, 0.38, 0.57);
+    let left_brow = detect_brow_mask(&base_rgba, &left_mask, w, h, 0.27, 0.43, 0.34, 0.405);
+    let right_brow = detect_brow_mask(&base_rgba, &right_mask, w, h, 0.56, 0.72, 0.34, 0.385);
 
     let specs = [
         (0.0_f32, false, false),
@@ -966,6 +1120,8 @@ fn ensure_live2d_texture(ctx: &egui::Context, state: &mut AppState) {
                     h,
                     &left_mask,
                     &right_mask,
+                    &left_brow,
+                    &right_brow,
                     *amt,
                     *happy,
                     *annoyed,
@@ -1364,8 +1520,9 @@ fn render_local_console(ui: &mut Ui, runner: &BotRunner, theme: &ThemePalette) {
 #[cfg(test)]
 mod tests {
     use super::{
-        bake_blink_frame, detect_eye_mask, ease_blink, LIVE2D_ANNOYED_SFX, LIVE2D_PIXEL_RES,
-        LIVE2D_POKE_SFX, LIVE2D_PORTRAIT_PNG, LIVE2D_SPEECHES, LIVE2D_VOICE_CLIPS,
+        bake_blink_frame, detect_brow_mask, detect_eye_mask, ease_blink, LIVE2D_ANNOYED_SFX,
+        LIVE2D_PIXEL_RES, LIVE2D_POKE_SFX, LIVE2D_PORTRAIT_PNG, LIVE2D_SPEECHES,
+        LIVE2D_VOICE_CLIPS,
     };
 
     #[test]
@@ -1415,10 +1572,14 @@ mod tests {
 
         let left = detect_eye_mask(&small, w, h, 0.365, 0.48, 0.315, 0.43, 0.38, 0.57);
         let right = detect_eye_mask(&small, w, h, 0.625, 0.48, 0.56, 0.70, 0.38, 0.57);
+        let left_brow = detect_brow_mask(&small, &left, w, h, 0.27, 0.43, 0.34, 0.405);
+        let right_brow = detect_brow_mask(&small, &right, w, h, 0.56, 0.72, 0.34, 0.385);
         assert!(left.iter().filter(|&&m| m).count() > 60);
         assert!(right.iter().filter(|&&m| m).count() > 60);
+        assert!(left_brow.iter().filter(|&&m| m).count() > 20);
+        assert!(right_brow.iter().filter(|&&m| m).count() > 20);
 
-        // Verify eyebrows and left eyebrow tail (x <= 30, y <= 20) are completely excluded
+        // Verify eyebrows and left eyebrow tail (x <= 30, y <= 20) are completely excluded from eye masks
         let eyebrow_row_end = 19 * w;
         assert!(left[..eyebrow_row_end].iter().all(|&m| !m));
         assert!(right[..eyebrow_row_end].iter().all(|&m| !m));
@@ -1428,29 +1589,70 @@ mod tests {
             }
         }
 
-        let closed = bake_blink_frame(&small, w, h, &left, &right, 1.0, false, false);
+        let closed = bake_blink_frame(
+            &small,
+            w,
+            h,
+            &left,
+            &right,
+            &left_brow,
+            &right_brow,
+            1.0,
+            false,
+            false,
+        );
         let mut changed = 0usize;
-        for idx in 0..(w * h) {
-            let p = idx * 4;
-            if closed[p..p + 4] != small[p..p + 4] {
-                assert!(left[idx] || right[idx], "blink modified pixel outside eye masks");
-                let is_lash = closed[p] == 0x47 && closed[p + 1] == 0x30 && closed[p + 2] == 0x2C;
-                let is_skin = closed[p] > 180;
-                assert!(is_lash || is_skin, "unexpected pixel inside closed eye");
-                changed += 1;
+        let mut brow_shifted = 0usize;
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                let p = idx * 4;
+                if closed[p..p + 4] != small[p..p + 4] {
+                    assert!(
+                        (17..=29).contains(&y),
+                        "blink modified pixel outside eye+brow rows at ({x},{y})"
+                    );
+                    if y == 17 || y == 18 {
+                        brow_shifted += 1;
+                    }
+                    changed += 1;
+                }
             }
         }
         assert!(changed > 60);
+        assert!(brow_shifted > 10, "expected brows to shift down on closed blink");
 
-        let glare = bake_blink_frame(&small, w, h, &left, &right, 0.0, false, true);
+        let glare = bake_blink_frame(
+            &small,
+            w,
+            h,
+            &left,
+            &right,
+            &left_brow,
+            &right_brow,
+            0.0,
+            false,
+            true,
+        );
         let mut glare_changed = 0usize;
-        for idx in 0..(w * h) {
-            let p = idx * 4;
-            if glare[p..p + 4] != small[p..p + 4] {
-                assert!(left[idx] || right[idx], "annoyed glare leaked outside eye masks");
-                glare_changed += 1;
+        let mut glare_brow_shifted = 0usize;
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                let p = idx * 4;
+                if glare[p..p + 4] != small[p..p + 4] {
+                    assert!(
+                        (17..=29).contains(&y),
+                        "annoyed glare leaked outside eye+brow rows at ({x},{y})"
+                    );
+                    if y == 17 || y == 18 {
+                        glare_brow_shifted += 1;
+                    }
+                    glare_changed += 1;
+                }
             }
         }
         assert!(glare_changed > 20);
+        assert!(glare_brow_shifted > 5, "expected brows to furrow on annoyed glare");
     }
 }
