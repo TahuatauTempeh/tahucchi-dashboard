@@ -13,10 +13,22 @@ struct Spark {
     warm: bool,
 }
 
+// --- TAB-SWITCH RISING BUBBLE PARTICLES ---
+#[derive(Clone, Debug)]
+struct RouteBubble {
+    pos: Pos2,
+    vel: Vec2,
+    age: f32,
+    max_age: f32,
+    radius: f32,
+    use_accent: bool,
+}
+
 // --- UI EFFECTS ENGINE ---
-// Handles click sparks, tab-switch slide/sweep animations, refresh pulses, and dropdown pulses
+// Handles click sparks, bubbly tab-switch pop/fade animations, refresh pulses, and dropdown pulses
 pub struct UiEffects {
     sparks: Vec<Spark>,
+    route_bubbles: Vec<RouteBubble>,
     last_route: Route,
     route_transition: f32,
     refresh_pulse: f32,
@@ -27,6 +39,7 @@ impl UiEffects {
     pub fn new(initial_route: Route) -> Self {
         Self {
             sparks: Vec::new(),
+            route_bubbles: Vec::new(),
             last_route: initial_route,
             route_transition: 1.0,
             refresh_pulse: 0.0,
@@ -60,12 +73,13 @@ impl UiEffects {
             self.spawn_click_sparks(pos);
         }
 
-        // Restart the slide-in transition when switching pages
+        // Restart the bubbly pop-up transition when switching pages
         if current_route != self.last_route {
             self.last_route = current_route;
             self.route_transition = 0.0;
+            self.spawn_route_bubbles(ctx.screen_rect());
         } else if self.route_transition < 1.0 {
-            self.route_transition = (self.route_transition + dt / 0.22).min(1.0);
+            self.route_transition = (self.route_transition + dt / 0.48).min(1.0);
         }
 
         if self.refresh_pulse > 0.0 {
@@ -83,8 +97,17 @@ impl UiEffects {
         }
         self.sparks.retain(|s| s.age < s.max_age);
 
+        for b in &mut self.route_bubbles {
+            b.age += dt;
+            b.pos += b.vel * dt;
+            b.pos.x += (b.age * 9.0 + b.radius).sin() * 14.0 * dt;
+            b.vel.y *= 0.985;
+        }
+        self.route_bubbles.retain(|b| b.age < b.max_age);
+
         // Keep repainting smoothly while any effect is still moving
         if !self.sparks.is_empty()
+            || !self.route_bubbles.is_empty()
             || self.route_transition < 1.0
             || self.refresh_pulse > 0.0
             || self.settings_pulse > 0.0
@@ -207,11 +230,43 @@ impl UiEffects {
         }
     }
 
-    // Gentle ease-out Y offset so the page glides in smoothly after clicking a tab
+    fn spawn_route_bubbles(&mut self, screen: Rect) {
+        self.route_bubbles.clear();
+        let w = screen.width().max(400.0);
+        let h = screen.height().max(300.0);
+        for i in 0..14 {
+            let fi = i as f32;
+            let frac_x = (fi + 0.5) / 14.0;
+            let x = screen.left() + 72.0 + frac_x * (w - 110.0);
+            let y_jitter = ((i * 37) % 100) as f32 / 100.0;
+            let y = screen.bottom() - 40.0 - y_jitter * (h * 0.52);
+            let speed_y = 28.0 + ((i * 23) % 37) as f32;
+            let sway_x = if i % 2 == 0 { 8.0 } else { -8.0 };
+            let max_age = 0.42 + ((i * 19) % 21) as f32 / 100.0;
+            let radius = 3.0 + ((i * 13) % 46) as f32 / 10.0;
+            self.route_bubbles.push(RouteBubble {
+                pos: Pos2::new(x, y),
+                vel: Vec2::new(sway_x, -speed_y),
+                age: 0.0,
+                max_age,
+                radius,
+                use_accent: i % 2 == 0,
+            });
+        }
+    }
+
+    // Smooth cubic ease-out opacity so text, icons & cards gently pop in after switching tabs
+    pub fn route_pop_opacity(&self) -> f32 {
+        let t = (self.route_transition / 0.72).clamp(0.0, 1.0);
+        (1.0 - (1.0 - t).powi(3)).clamp(0.0, 1.0)
+    }
+
+    // Non-negative bubbly damped bounce Y offset so the page pops upward smoothly on tab switch
     pub fn route_slide_offset(&self) -> f32 {
         let t = self.route_transition.clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - t) * (1.0 - t);
-        (1.0 - ease) * 10.0
+        let base = (1.0 - t).powi(3) * 24.0;
+        let bounce = (t * std::f32::consts::PI * 2.5).sin().max(0.0) * (1.0 - t) * 5.5;
+        (base + bounce).max(0.0)
     }
 
     // Paints sparks, tab-switch sweep, and refresh/settings glow on a non-blocking foreground layer
@@ -222,7 +277,7 @@ impl UiEffects {
         ));
         let screen = ctx.screen_rect();
 
-        // Tab-switch top accent sweep line
+        // Tab-switch top accent sweep line + expanding radial hub ripple
         if self.route_transition < 1.0 {
             let progress = self.route_transition;
             let alpha = ((1.0 - progress) * 230.0) as u8;
@@ -237,6 +292,56 @@ impl UiEffects {
                     theme.accent.b(),
                     alpha,
                 ),
+            );
+
+            let hub = Pos2::new(screen.left(), screen.center().y);
+            let ripple_r = 28.0 + progress * (screen.width() * 0.42);
+            let ripple_alpha = ((1.0 - progress).powi(2) * 85.0) as u8;
+            painter.circle_stroke(
+                hub,
+                ripple_r,
+                Stroke::new(
+                    2.0_f32,
+                    Color32::from_rgba_unmultiplied(
+                        theme.accent.r(),
+                        theme.accent.g(),
+                        theme.accent.b(),
+                        ripple_alpha,
+                    ),
+                ),
+            );
+        }
+
+        // Soft rising bubbly circles across the page during tab transition
+        for b in &self.route_bubbles {
+            let life = (1.0 - b.age / b.max_age).clamp(0.0, 1.0);
+            let base = if b.use_accent {
+                theme.accent
+            } else {
+                theme.warning
+            };
+            let fill = Color32::from_rgba_unmultiplied(
+                base.r(),
+                base.g(),
+                base.b(),
+                (life * 92.0) as u8,
+            );
+            let outline = Color32::from_rgba_unmultiplied(
+                base.r(),
+                base.g(),
+                base.b(),
+                (life * 145.0) as u8,
+            );
+            painter.circle_filled(b.pos, b.radius * (0.75 + 0.35 * (1.0 - life)), fill);
+            painter.circle_stroke(
+                b.pos,
+                b.radius * (0.75 + 0.35 * (1.0 - life)),
+                Stroke::new(1.0_f32, outline),
+            );
+            painter.circle_filled(
+                Pos2::new(b.pos.x - b.radius * 0.28, b.pos.y - b.radius * 0.28),
+                (b.radius * 0.24).max(1.0),
+                Color32::from_rgba_unmultiplied(255, 255, 255, (life * 165.0) as u8),
             );
         }
 
@@ -401,5 +506,27 @@ impl UiEffects {
                 painter.rect_filled(sq, 0.0, color);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UiEffects;
+    use crate::app::state::Route;
+
+    #[test]
+    fn route_transition_slide_and_opacity_stay_in_bounds() {
+        let mut fx = UiEffects::new(Route::Overview);
+        for t in [0.0_f32, 0.5, 1.0] {
+            fx.route_transition = t;
+            assert!(fx.route_slide_offset() >= 0.0);
+            let op = fx.route_pop_opacity();
+            assert!((0.0..=1.0).contains(&op));
+        }
+        fx.route_transition = 0.0;
+        assert_eq!(fx.route_pop_opacity(), 0.0);
+        fx.route_transition = 1.0;
+        assert_eq!(fx.route_pop_opacity(), 1.0);
+        assert_eq!(fx.route_slide_offset(), 0.0);
     }
 }

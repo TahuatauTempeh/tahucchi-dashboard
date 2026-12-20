@@ -316,21 +316,25 @@ pub fn render(
             // Paint soft drifting background shapes behind the workspace cards
             effects.paint_decorative_shapes(ui, palette);
 
-            // Apply subtle vertical slide transition when switching routes
+            // Apply bubbly pop-up slide & opacity fade-in when switching routes
             let slide = effects.route_slide_offset();
+            let pop_opacity = effects.route_pop_opacity();
             if slide > 0.1 {
                 ui.add_space(slide);
             }
-            match state.active_route {
-                Route::Overview => {
-                    views::overview::render(ui, state, runner, palette, &mut messages);
+            ui.scope(|ui| {
+                ui.multiply_opacity(pop_opacity);
+                match state.active_route {
+                    Route::Overview => {
+                        views::overview::render(ui, state, runner, palette, &mut messages);
+                    }
+                    Route::Chats => views::chats::render(ui, state, palette, &mut messages),
+                    Route::Customize => views::customize::render(ui, state, palette, &mut messages),
+                    Route::Servers => views::servers::render(ui, state, palette, &mut messages),
+                    Route::Usage => views::usage::render(ui, state, palette, &mut messages),
+                    Route::Settings => views::settings::render(ui, state, palette, &mut messages),
                 }
-                Route::Chats => views::chats::render(ui, state, palette, &mut messages),
-                Route::Customize => views::customize::render(ui, state, palette, &mut messages),
-                Route::Servers => views::servers::render(ui, state, palette, &mut messages),
-                Route::Usage => views::usage::render(ui, state, palette, &mut messages),
-                Route::Settings => views::settings::render(ui, state, palette, &mut messages),
-            }
+            });
         });
 
     // --- 4b. LEFT-EDGE SEMI-CIRCLE RADIAL NAVIGATION ---

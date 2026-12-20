@@ -44,6 +44,7 @@ pub fn handle_message(
             state.active_route = route;
             state.show_help_modal = false;
             state.radial_nav_open = false;
+            state.chat_rail_open = false;
         }
         AppMessage::ToggleRadialNav => {
             state.radial_nav_open = !state.radial_nav_open;
@@ -81,6 +82,7 @@ pub fn handle_message(
             state.active_route = Route::Settings;
             state.settings_expanded.insert(key);
             state.show_help_modal = false;
+            state.chat_rail_open = false;
             effects.trigger_settings_pulse();
         }
         AppMessage::ToggleHelpModal => {

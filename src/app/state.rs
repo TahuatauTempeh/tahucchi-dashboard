@@ -249,7 +249,7 @@ impl AppState {
             radial_nav_open: false,
             radial_anim: 0.0,
             bot_avatar_texture: None,
-            chat_rail_open: true,
+            chat_rail_open: false,
             chat_input: String::new(),
             chat_busy: false,
             chat_history_nav: Vec::new(),

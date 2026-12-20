@@ -23,168 +23,212 @@ pub fn render(
 
     let total_h = ui.available_height().max(320.0);
     let backend_label = active_backend_label(state);
+    let card_w = (ui.available_width() - 4.0).max(280.0);
 
-    ui.horizontal_top(|ui| {
-        if state.chat_rail_open {
-            Frame::new()
-                .fill(theme.bg_sidebar)
-                .stroke(Stroke::new(1.0_f32, theme.border))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(10))
-                .show(ui, |ui| {
-                    ui.set_width(204.0);
-                    ui.set_min_height((total_h - 22.0).max(280.0));
-                    ui.vertical(|ui| {
-                        render_left_rail(ui, state, theme, &backend_label, messages);
-                    });
-                });
-            ui.add_space(10.0);
-        }
-
-        // Right main chatbot card
-        let card_w = (ui.available_width() - 4.0).max(260.0);
-        Frame::new()
-            .fill(theme.bg_card)
-            .stroke(Stroke::new(1.0_f32, theme.border))
-            .corner_radius(CornerRadius::same(12))
-            .inner_margin(Margin::same(0))
-            .show(ui, |ui| {
-                ui.set_width(card_w);
-                ui.set_min_height((total_h - 4.0).max(300.0));
-                ui.vertical(|ui| {
-                    render_chat_panel(ui, state, theme, card_w, total_h, messages);
-                });
+    Frame::new()
+        .fill(theme.bg_card)
+        .stroke(Stroke::new(1.0_f32, theme.border))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::same(0))
+        .show(ui, |ui| {
+            ui.set_width(card_w);
+            ui.set_min_height((total_h - 4.0).max(300.0));
+            ui.vertical(|ui| {
+                render_chat_panel(ui, state, theme, card_w, total_h, messages);
             });
-    });
+        });
+
+    if state.chat_rail_open {
+        render_details_popup(ui.ctx(), state, theme, &backend_label, messages);
+    }
 }
 
-fn render_left_rail(
-    ui: &mut Ui,
+fn render_details_popup(
+    ctx: &egui::Context,
     state: &AppState,
     theme: &ThemePalette,
     backend_label: &str,
     messages: &mut Vec<AppMessage>,
 ) {
-    // Tahucchi status card
-    Frame::new()
-        .fill(theme.bg_card)
-        .stroke(Stroke::new(1.0_f32, theme.border))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width((ui.available_width() - 2.0).max(160.0));
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    draw_bot_avatar(ui, state, theme, 42.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new("Tahucchi")
-                                .font(FontId::proportional(13.0))
-                                .strong()
-                                .color(theme.text_primary),
-                        );
-                        let mood = if state.snapshot.mood.is_empty() {
-                            "warm"
-                        } else {
-                            &state.snapshot.mood
-                        };
-                        ui.label(
-                            RichText::new(format!("mood: {mood}"))
-                                .font(FontId::proportional(11.0))
-                                .color(theme.success),
-                        );
-                        ui.label(
-                            RichText::new(format!("session: {} tok", state.chat_session_tokens))
-                                .font(FontId::proportional(10.5))
-                                .color(theme.text_secondary),
-                        );
-                    });
-                });
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        messages.push(AppMessage::ToggleChatRail);
+        return;
+    }
 
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
-                badge_pill(
-                    ui,
-                    backend_label,
-                    theme.bg_subtle,
-                    theme.text_primary,
-                    theme.border,
-                );
-                ui.add_space(3.0);
-                ui.label(
-                    RichText::new("Configure mode in Settings")
-                        .font(FontId::proportional(10.0))
-                        .color(theme.text_secondary),
-                );
-            });
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new("chat_details_scrim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            let scrim_col = Color32::from_rgba_unmultiplied(
+                theme.text_primary.r(),
+                theme.text_primary.g(),
+                theme.text_primary.b(),
+                if theme.is_dark { 130 } else { 64 },
+            );
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, scrim_col);
+            if resp.clicked() {
+                messages.push(AppMessage::ToggleChatRail);
+            }
         });
 
-    ui.add_space(10.0);
-
-    // Quick slash commands (no /clear since everything persists to Supabase)
-    Frame::new()
-        .fill(theme.bg_card)
-        .stroke(Stroke::new(1.0_f32, theme.border))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width((ui.available_width() - 2.0).max(160.0));
+    egui::Window::new("Chat Details")
+        .id(egui::Id::new("chat_details_popup_win"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .min_width(390.0)
+        .max_width(390.0)
+        .frame(
+            Frame::new()
+                .fill(theme.bg_sidebar)
+                .stroke(Stroke::new(1.5_f32, theme.border))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(14)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(362.0);
             ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("QUICK COMMANDS")
-                        .font(FontId::proportional(10.0))
-                        .strong()
-                        .color(theme.text_secondary),
-                );
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    for cmd in QUICK_COMMANDS {
-                        if secondary_pill_btn(ui, theme, cmd, !state.chat_busy).clicked() {
-                            messages.push(AppMessage::SendChatMessage((*cmd).to_string()));
-                        }
+                // Card 1: Tahucchi status card
+                Frame::new()
+                    .fill(theme.bg_card)
+                    .stroke(Stroke::new(1.0_f32, theme.border))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width((ui.available_width() - 2.0).max(200.0));
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                draw_bot_avatar(ui, state, theme, 44.0);
+                                ui.add_space(6.0);
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new("Tahucchi")
+                                            .font(FontId::proportional(14.0))
+                                            .strong()
+                                            .color(theme.text_primary),
+                                    );
+                                    let mood = if state.snapshot.mood.is_empty() {
+                                        "warm"
+                                    } else {
+                                        &state.snapshot.mood
+                                    };
+                                    ui.label(
+                                        RichText::new(format!("mood: {mood}"))
+                                            .font(FontId::proportional(11.5))
+                                            .color(theme.success),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "session: {} tok",
+                                            state.chat_session_tokens
+                                        ))
+                                        .font(FontId::proportional(11.0))
+                                        .color(theme.text_secondary),
+                                    );
+                                });
+                            });
+
+                            ui.add_space(8.0);
+                            ui.separator();
+                            ui.add_space(6.0);
+                            badge_pill(
+                                ui,
+                                backend_label,
+                                theme.bg_subtle,
+                                theme.text_primary,
+                                theme.border,
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("Configure mode in Settings")
+                                    .font(FontId::proportional(10.5))
+                                    .color(theme.text_secondary),
+                            );
+                        });
+                    });
+
+                ui.add_space(10.0);
+
+                // Card 2: Quick slash commands (no /clear since everything persists to Supabase)
+                Frame::new()
+                    .fill(theme.bg_card)
+                    .stroke(Stroke::new(1.0_f32, theme.border))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width((ui.available_width() - 2.0).max(200.0));
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("QUICK COMMANDS")
+                                    .font(FontId::proportional(10.5))
+                                    .strong()
+                                    .color(theme.text_secondary),
+                            );
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for cmd in QUICK_COMMANDS {
+                                    if secondary_pill_btn(ui, theme, cmd, !state.chat_busy).clicked()
+                                    {
+                                        messages.push(AppMessage::SendChatMessage(
+                                            (*cmd).to_string(),
+                                        ));
+                                        messages.push(AppMessage::ToggleChatRail);
+                                    }
+                                }
+                            });
+                        });
+                    });
+
+                ui.add_space(10.0);
+
+                // Card 3: Compact read-only pointer to Settings options
+                Frame::new()
+                    .fill(theme.bg_card)
+                    .stroke(Stroke::new(1.0_f32, theme.border))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width((ui.available_width() - 2.0).max(200.0));
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("CHAT PREFERENCES")
+                                    .font(FontId::proportional(10.5))
+                                    .strong()
+                                    .color(theme.text_secondary),
+                            );
+                            ui.add_space(4.0);
+                            let details_lbl = if state.config.chat_show_details {
+                                "Details: Shown"
+                            } else {
+                                "Details: Hidden"
+                            };
+                            let ts_lbl = if state.config.chat_show_timestamps {
+                                "Timestamps: On"
+                            } else {
+                                "Timestamps: Off"
+                            };
+                            ui.label(
+                                RichText::new(format!("{details_lbl}  •  {ts_lbl}"))
+                                    .font(FontId::proportional(11.0))
+                                    .color(theme.text_secondary),
+                            );
+                            ui.add_space(8.0);
+                            if secondary_pill_btn(ui, theme, "Open Chat Settings", true).clicked() {
+                                messages.push(AppMessage::OpenSettingsSection(
+                                    "chats".to_string(),
+                                ));
+                            }
+                        });
+                    });
+
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if secondary_pill_btn(ui, theme, "Close", true).clicked() {
+                        messages.push(AppMessage::ToggleChatRail);
                     }
                 });
-            });
-        });
-
-    ui.add_space(10.0);
-
-    // Compact read-only pointer to Settings options
-    Frame::new()
-        .fill(theme.bg_card)
-        .stroke(Stroke::new(1.0_f32, theme.border))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width((ui.available_width() - 2.0).max(160.0));
-            ui.vertical(|ui| {
-                ui.label(
-                    RichText::new("CHAT PREFERENCES")
-                        .font(FontId::proportional(10.0))
-                        .strong()
-                        .color(theme.text_secondary),
-                );
-                ui.add_space(4.0);
-                let details_lbl = if state.config.chat_show_details {
-                    "Details: Shown"
-                } else {
-                    "Details: Hidden"
-                };
-                let ts_lbl = if state.config.chat_show_timestamps {
-                    "Timestamps: On"
-                } else {
-                    "Timestamps: Off"
-                };
-                ui.label(
-                    RichText::new(format!("{details_lbl}  •  {ts_lbl}"))
-                        .font(FontId::proportional(10.5))
-                        .color(theme.text_secondary),
-                );
-                ui.add_space(6.0);
-                if secondary_pill_btn(ui, theme, "Open Chat Settings", true).clicked() {
-                    messages.push(AppMessage::OpenSettingsSection("chats".to_string()));
-                }
             });
         });
 }
@@ -212,9 +256,14 @@ fn render_chat_panel(
         .show(ui, |ui| {
             ui.set_width(inner_w);
             ui.horizontal(|ui| {
-                let toggle_lbl = if state.chat_rail_open { "[<]" } else { "[>]" };
-                if secondary_pill_btn(ui, theme, toggle_lbl, true)
-                    .on_hover_text("Toggle sidebar")
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let details_resp = if state.chat_rail_open {
+                    primary_pill_btn(ui, theme, "Details", true)
+                } else {
+                    secondary_pill_btn(ui, theme, "Details", true)
+                };
+                if details_resp
+                    .on_hover_text("Open chat details, quick commands & preferences")
                     .clicked()
                 {
                     messages.push(AppMessage::ToggleChatRail);
@@ -233,34 +282,24 @@ fn render_chat_panel(
                     theme.border,
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let sync_text = if state.snapshot.connected {
-                        "Synced to Supabase"
-                    } else {
-                        "Local session"
-                    };
-                    ui.label(
-                        RichText::new(sync_text)
-                            .font(FontId::proportional(11.0))
-                            .color(if state.snapshot.connected {
-                                theme.success
-                            } else {
-                                theme.text_secondary
-                            }),
-                    );
+                    draw_pixel_sync_icon(ui, theme, state.snapshot.connected);
                 });
             });
         });
 
+    ui.add_space(4.0);
+
     // 2. Scrollable chatbot bubble stream
-    let stream_h = (total_h - 122.0).max(180.0);
-    let max_bubble_w = (card_w * 0.72).max(200.0);
+    let stream_w = (card_w - 8.0).max(220.0);
+    let stream_h = (total_h - 128.0).max(180.0);
+    let max_bubble_w = (card_w * 0.68).max(200.0);
     ScrollArea::vertical()
         .id_salt("tahucchi_chats_scroll")
         .min_scrolled_height(stream_h)
         .max_height(stream_h)
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            ui.set_width((card_w - 8.0).max(220.0));
+            ui.set_width(stream_w);
             ui.add_space(10.0);
 
             // Welcome system banner
@@ -292,7 +331,15 @@ fn render_chat_panel(
                         "",
                     );
                 } else {
-                    render_user_bubble(ui, state, theme, max_bubble_w, &row.content, &ts_str);
+                    render_user_bubble(
+                        ui,
+                        state,
+                        theme,
+                        stream_w,
+                        max_bubble_w,
+                        &row.content,
+                        &ts_str,
+                    );
                 }
             }
 
@@ -303,6 +350,7 @@ fn render_chat_panel(
                         ui,
                         state,
                         theme,
+                        stream_w,
                         max_bubble_w,
                         &entry.content,
                         &entry.timestamp,
@@ -414,14 +462,17 @@ fn render_user_bubble(
     ui: &mut Ui,
     state: &AppState,
     theme: &ThemePalette,
+    stream_w: f32,
     max_w: f32,
     content: &str,
     timestamp: &str,
 ) {
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
+    ui.allocate_ui_with_layout(
+        Vec2::new(stream_w, 0.0),
+        Layout::right_to_left(Align::TOP),
+        |ui| {
+            ui.add_space(18.0);
+            ui.with_layout(Layout::top_down(Align::Max), |ui| {
                 Frame::new()
                     .fill(theme.accent)
                     .corner_radius(CornerRadius {
@@ -443,6 +494,7 @@ fn render_user_bubble(
                         );
                     });
                 if state.config.chat_show_timestamps && !timestamp.is_empty() {
+                    ui.add_space(2.0);
                     ui.label(
                         RichText::new(timestamp)
                             .font(FontId::proportional(9.5))
@@ -450,9 +502,9 @@ fn render_user_bubble(
                     );
                 }
             });
-        });
-    });
-    ui.add_space(6.0);
+        },
+    );
+    ui.add_space(8.0);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -469,7 +521,7 @@ fn render_bot_bubble(
     ui.horizontal_top(|ui| {
         ui.add_space(12.0);
         draw_bot_avatar(ui, state, theme, 30.0);
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(
@@ -496,6 +548,7 @@ fn render_bot_bubble(
                     );
                 }
             });
+            ui.add_space(2.0);
             Frame::new()
                 .fill(theme.bg_subtle)
                 .stroke(Stroke::new(1.0_f32, theme.border))
@@ -520,6 +573,80 @@ fn render_bot_bubble(
         });
     });
     ui.add_space(8.0);
+}
+
+/// Crisp `12×9` pixel-art cloud connection indicator (replaces "Synced to Supabase" text).
+fn draw_pixel_sync_icon(ui: &mut Ui, theme: &ThemePalette, connected: bool) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(28.0, 24.0), egui::Sense::hover());
+    let px = 2.0_f32;
+    let ox = rect.center().x - 6.0 * px;
+    let oy = rect.center().y - 4.5 * px;
+
+    let sprite: [&str; 9] = if connected {
+        [
+            "....OOOO....",
+            "...OHHHHO...",
+            "..OCCCCCCO..",
+            ".OCCCCCCWCO.",
+            "OCCCCWCCWCCO",
+            "OCCWCWWCCCOO",
+            "OCCCWWCCCCCO",
+            ".OOOOOOOOOO.",
+            "............",
+        ]
+    } else {
+        [
+            "X...OOOO....",
+            ".X.OOOOOO...",
+            "..XCCCCCC...",
+            ".OCXCCCCCO..",
+            "OCCCXCCCCCO.",
+            "OCCCCXCCCCO.",
+            "OCCCCCXCCCO.",
+            ".OOOOOOXOO..",
+            "........X...",
+        ]
+    };
+
+    let outline = if theme.is_dark {
+        Color32::from_rgb(0x18, 0x18, 0x1E)
+    } else {
+        theme.text_primary
+    };
+    let cloud_fill = if connected {
+        theme.success
+    } else {
+        theme.text_secondary
+    };
+    let highlight = Color32::from_rgba_unmultiplied(255, 255, 255, 195);
+
+    for (ry, row) in sprite.iter().enumerate() {
+        for (cx, ch) in row.chars().enumerate() {
+            let color = match ch {
+                'O' => outline,
+                'C' => cloud_fill,
+                'H' => highlight,
+                'W' => Color32::WHITE,
+                'X' => theme.danger,
+                _ => continue,
+            };
+            ui.painter().rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(ox + cx as f32 * px, oy + ry as f32 * px),
+                    Vec2::splat(px),
+                ),
+                CornerRadius::ZERO,
+                color,
+            );
+        }
+    }
+
+    let tip = if connected {
+        "Connected — Synced to Supabase"
+    } else {
+        "Disconnected — Local session only"
+    };
+    resp.on_hover_text(tip);
 }
 
 fn render_system_bubble(ui: &mut Ui, theme: &ThemePalette, text: &str) {
