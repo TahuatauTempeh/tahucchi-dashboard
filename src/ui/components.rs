@@ -670,3 +670,209 @@ pub fn help_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Respons
     }
     response.on_hover_text("Page Help")
 }
+
+// --- STARTUP WISPBYTE SYNC LOADING SCREEN ---
+// Simple pixelated rotating circle with Tahucchi's pixelated profile picture spinning in the center.
+pub fn render_sync_loading_screen(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    theme: &ThemePalette,
+    messages: &mut Vec<AppMessage>,
+) {
+    let target = if state.startup_sync_pending {
+        1.0_f32
+    } else {
+        0.0_f32
+    };
+    if state.startup_sync_fade < target {
+        state.startup_sync_fade = (state.startup_sync_fade + 0.14).min(1.0);
+    } else if state.startup_sync_fade > target {
+        state.startup_sync_fade = (state.startup_sync_fade - 0.14).max(0.0);
+        if state.startup_sync_fade < 0.01 {
+            state.startup_sync_fade = 0.0;
+        }
+    }
+    let fade = state.startup_sync_fade;
+    if fade <= 0.005 {
+        return;
+    }
+
+    // Prefer Tahucchi's pixelated Discord avatar; fall back to a crisp 24×24 crop of the Live2D GIF.
+    crate::ui::views::chats::ensure_pixelated_bot_avatar(ctx, state);
+    if state.bot_avatar_texture.is_none() && state.sync_fallback_avatar.is_none() {
+        const FALLBACK_GIF: &[u8] = include_bytes!("../../assets/tahucchi_live2d.gif");
+        if let Ok(frames) = crate::services::mascot_service::decode_gif_frames(FALLBACK_GIF) {
+            if let Some(f0) = frames.first() {
+                if f0.width > 0 && f0.height > 0 && f0.rgba.len() >= f0.width * f0.height * 4 {
+                    let side = f0.width.min(f0.height);
+                    let x0 = (f0.width - side) / 2;
+                    let y0 = (f0.height - side) / 2;
+                    let mut crop = vec![0u8; side * side * 4];
+                    for y in 0..side {
+                        let src_row = ((y0 + y) * f0.width + x0) * 4;
+                        let dst_row = y * side * 4;
+                        crop[dst_row..dst_row + side * 4]
+                            .copy_from_slice(&f0.rgba[src_row..src_row + side * 4]);
+                    }
+                    let pix = crate::ui::views::chats::pixelate_rgba_nearest(&crop, side, side, 24);
+                    let img = egui::ColorImage::from_rgba_unmultiplied([24, 24], &pix);
+                    state.sync_fallback_avatar = Some(ctx.load_texture(
+                        "tahucchi_sync_fallback_px",
+                        img,
+                        egui::TextureOptions::NEAREST,
+                    ));
+                }
+            }
+        }
+    }
+
+    let screen = ctx.screen_rect();
+    let center = screen.center();
+    let t = ctx.input(|i| i.time) as f32;
+    let has_err = state.startup_sync_error.is_some();
+    let show_actions =
+        has_err || state.startup_sync_started_at.elapsed() >= std::time::Duration::from_secs(12);
+
+    egui::Area::new(egui::Id::new("startup_sync_overlay"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, _resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            let painter = ui.painter();
+
+            // Solid themed backdrop fading out once synced
+            let bg = Color32::from_rgba_unmultiplied(
+                theme.bg_app.r(),
+                theme.bg_app.g(),
+                theme.bg_app.b(),
+                (fade * 255.0) as u8,
+            );
+            painter.rect_filled(rect, CornerRadius::ZERO, bg);
+
+            // 1. Pixelated moving circle ring (16 square pixel blocks in a rotating comet wave)
+            let count = 16usize;
+            let ring_r = 56.0_f32;
+            let head = (t * 14.0) % (count as f32);
+            let ring_base = if has_err { theme.danger } else { theme.accent };
+            for i in 0..count {
+                let angle = (i as f32 / count as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                let bx = center.x + angle.cos() * ring_r;
+                let by = center.y + angle.sin() * ring_r;
+                let dist = (head - i as f32).rem_euclid(count as f32);
+                let brightness = if dist < 6.0 {
+                    1.0 - dist / 6.0
+                } else {
+                    0.16
+                };
+                let sq_size = if dist < 2.0 { 9.0_f32 } else { 7.0_f32 };
+                let col = Color32::from_rgba_unmultiplied(
+                    ring_base.r(),
+                    ring_base.g(),
+                    ring_base.b(),
+                    (brightness * fade * 255.0).clamp(0.0, 255.0) as u8,
+                );
+                let sq = Rect::from_center_size(Pos2::new(bx, by), Vec2::splat(sq_size));
+                painter.rect_filled(sq, CornerRadius::ZERO, col);
+            }
+
+            // 2. Spinning pixelated Tahucchi avatar in the center
+            let half = 27.0_f32;
+            let ang = t * 1.9_f32;
+            let (s, c) = ang.sin_cos();
+            let rot = |dx: f32, dy: f32| -> Pos2 {
+                Pos2::new(center.x + dx * c - dy * s, center.y + dx * s + dy * c)
+            };
+
+            // Subtle pixel frame backing behind the spinning avatar
+            let frame_half = half + 4.0;
+            let frame_pts = vec![
+                rot(-frame_half, -frame_half),
+                rot(frame_half, -frame_half),
+                rot(frame_half, frame_half),
+                rot(-frame_half, frame_half),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                frame_pts,
+                theme.bg_card.gamma_multiply(fade),
+                Stroke::new(2.0_f32, ring_base.gamma_multiply(fade)),
+            ));
+
+            if let Some(tex) = state
+                .bot_avatar_texture
+                .as_ref()
+                .or(state.sync_fallback_avatar.as_ref())
+            {
+                let tint = Color32::from_white_alpha((fade * 255.0) as u8);
+                let mut mesh = egui::Mesh::with_texture(tex.id());
+                mesh.vertices = vec![
+                    egui::epaint::Vertex {
+                        pos: rot(-half, -half),
+                        uv: Pos2::new(0.0, 0.0),
+                        color: tint,
+                    },
+                    egui::epaint::Vertex {
+                        pos: rot(half, -half),
+                        uv: Pos2::new(1.0, 0.0),
+                        color: tint,
+                    },
+                    egui::epaint::Vertex {
+                        pos: rot(half, half),
+                        uv: Pos2::new(1.0, 1.0),
+                        color: tint,
+                    },
+                    egui::epaint::Vertex {
+                        pos: rot(-half, half),
+                        uv: Pos2::new(0.0, 1.0),
+                        color: tint,
+                    },
+                ];
+                mesh.indices = vec![0, 1, 2, 0, 2, 3];
+                painter.add(egui::Shape::mesh(mesh));
+            }
+
+            // 3. Minimal caption below the spinner
+            let dots = match ((t * 2.5) as usize) % 4 {
+                0 => "",
+                1 => ".",
+                2 => "..",
+                _ => "...",
+            };
+            let caption = if let Some(ref _err) = state.startup_sync_error {
+                "Waiting for Wispbyte server...".to_string()
+            } else {
+                format!("Syncing with Wispbyte{dots}")
+            };
+            let fg = if has_err {
+                theme.danger
+            } else {
+                theme.text_primary
+            }
+            .gamma_multiply(fade);
+            let galley = painter.layout_no_wrap(caption, FontId::proportional(13.0), fg);
+            painter.galley(
+                Pos2::new(center.x - galley.size().x * 0.5, center.y + 84.0),
+                galley,
+                fg,
+            );
+
+            // 4. Fallback Retry / Continue Offline controls if error or slow connection
+            if show_actions && state.startup_sync_pending {
+                let btn_rect = Rect::from_center_size(
+                    Pos2::new(center.x, center.y + 126.0),
+                    Vec2::new(260.0, 34.0),
+                );
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(btn_rect), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        if primary_pill_btn(ui, theme, "Retry", true).clicked() {
+                            messages.push(AppMessage::RefreshData);
+                        }
+                        ui.add_space(8.0);
+                        if secondary_pill_btn(ui, theme, "Continue Offline", true).clicked() {
+                            messages.push(AppMessage::DismissStartupSync);
+                        }
+                    });
+                });
+            }
+        });
+}

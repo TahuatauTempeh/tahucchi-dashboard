@@ -7,6 +7,7 @@ pub enum AppMessage {
     Navigate(Route),
     ToggleRadialNav,
     CloseRadialNav,
+    DismissStartupSync,
     ToggleChatRail,
     SendChatMessage(String),
     SetChatMode(String),

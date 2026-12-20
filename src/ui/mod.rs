@@ -11,7 +11,7 @@ use crate::services::music_service::{format_mm_ss, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
     badge_pill, danger_pill_btn, gear_icon_btn, help_icon_btn, primary_pill_btn,
-    render_radial_nav, secondary_pill_btn,
+    render_radial_nav, render_sync_loading_screen, secondary_pill_btn,
 };
 use crate::ui::effects::UiEffects;
 use crate::ui::format::truncate_chars;
@@ -344,6 +344,9 @@ pub fn render(
     if state.show_help_modal {
         render_page_help_modal(ctx, state.active_route, palette, &mut messages);
     }
+
+    // --- 5b. STARTUP WISPBYTE SYNC LOADING SCREEN ---
+    render_sync_loading_screen(ctx, state, palette, &mut messages);
 
     // --- 6. FOREGROUND UI SPARKS, TRANSITION SWEEP & PIXEL CURSOR ---
     effects.paint_overlay(ctx, palette);

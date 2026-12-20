@@ -1,5 +1,5 @@
-use crate::domain::DbSnapshot;
-use crate::services::config_service::{AppConfig, EnvLine};
+use crate::domain::{ChatRow, DbSnapshot};
+use crate::services::config_service::{find_env_value, AppConfig, EnvLine};
 use crate::services::github_service::ReleaseInfo;
 use crate::services::mascot_service::MascotFrame;
 use eframe::egui;
@@ -83,8 +83,28 @@ pub struct ChatUiEntry {
     pub role: ChatUiRole,
     pub content: String,
     pub timestamp: String,
+    pub created_unix: f64,
     pub mood: String,
     pub detail: String,
+}
+
+/// Removes local pending chat entries once the matching persisted `#chats` / `#terminal`
+/// row comes back from Supabase/SQLite, preventing duplicate messages after a refresh.
+pub fn prune_synced_chat_entries(local: &mut Vec<ChatUiEntry>, persisted: &[ChatRow]) {
+    local.retain(|entry| {
+        let want_role = match entry.role {
+            ChatUiRole::System => return true,
+            ChatUiRole::User => "user",
+            ChatUiRole::Assistant => "assistant",
+        };
+        let content_trimmed = entry.content.trim();
+        !persisted.iter().any(|row| {
+            (row.channel_id == "chats" || row.channel_id == "terminal")
+                && row.role == want_role
+                && row.content.trim() == content_trimmed
+                && (row.created_at - entry.created_unix).abs() < 180.0
+        })
+    });
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -186,6 +206,13 @@ pub struct AppState {
     pub chat_local_entries: Vec<ChatUiEntry>,
     pub chat_session_tokens: i64,
 
+    // Startup Wispbyte sync gate state
+    pub startup_sync_pending: bool,
+    pub startup_sync_started_at: Instant,
+    pub startup_sync_error: Option<String>,
+    pub startup_sync_fade: f32,
+    pub sync_fallback_avatar: Option<egui::TextureHandle>,
+
     // Console, Live2D Hero & Pop-Up Dock state
     pub overview_popup: Option<OverviewPopup>,
     pub live2d_textures: Vec<egui::TextureHandle>,
@@ -209,6 +236,7 @@ impl AppState {
         let budget_input = config.daily_token_budget.to_string();
         let dir_input = config.tahucchi_dir.clone();
         let initial_route = Route::from_name(&config.default_tab);
+        let startup_sync_pending = find_env_value(&env_lines, "DATABASE_URL").is_some();
         Self {
             config,
             active_route: initial_route,
@@ -256,6 +284,11 @@ impl AppState {
             chat_history_idx: 0,
             chat_local_entries: Vec::new(),
             chat_session_tokens: 0,
+            startup_sync_pending,
+            startup_sync_started_at: Instant::now(),
+            startup_sync_error: None,
+            startup_sync_fade: if startup_sync_pending { 1.0 } else { 0.0 },
+            sync_fallback_avatar: None,
             overview_popup: None,
             live2d_textures: Vec::new(),
             live2d_frame_delays_ms: Vec::new(),
@@ -275,5 +308,69 @@ impl AppState {
 
     pub fn set_status(&mut self, ok: bool, msg: impl Into<String>) {
         self.status_banner = Some((ok, msg.into(), Instant::now()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{prune_synced_chat_entries, ChatUiEntry, ChatUiRole};
+    use crate::domain::ChatRow;
+
+    #[test]
+    fn prunes_only_synced_user_and_assistant_entries() {
+        let mut local = vec![
+            ChatUiEntry {
+                role: ChatUiRole::User,
+                content: "hello".to_string(),
+                timestamp: "18:36".to_string(),
+                created_unix: 1000.0,
+                mood: String::new(),
+                detail: String::new(),
+            },
+            ChatUiEntry {
+                role: ChatUiRole::Assistant,
+                content: "hi there".to_string(),
+                timestamp: "18:36".to_string(),
+                created_unix: 1002.0,
+                mood: "chill".to_string(),
+                detail: String::new(),
+            },
+            ChatUiEntry {
+                role: ChatUiRole::System,
+                content: "/help".to_string(),
+                timestamp: "18:36".to_string(),
+                created_unix: 1003.0,
+                mood: String::new(),
+                detail: String::new(),
+            },
+            ChatUiEntry {
+                role: ChatUiRole::User,
+                content: "still pending".to_string(),
+                timestamp: "18:37".to_string(),
+                created_unix: 1010.0,
+                mood: String::new(),
+                detail: String::new(),
+            },
+        ];
+        let persisted = vec![
+            ChatRow {
+                id: 1,
+                channel_id: "chats".to_string(),
+                role: "user".to_string(),
+                content: "hello".to_string(),
+                created_at: 1000.5,
+            },
+            ChatRow {
+                id: 2,
+                channel_id: "chats".to_string(),
+                role: "assistant".to_string(),
+                content: "hi there".to_string(),
+                created_at: 1002.5,
+            },
+        ];
+        prune_synced_chat_entries(&mut local, &persisted);
+        assert_eq!(local.len(), 2);
+        assert_eq!(local[0].role, ChatUiRole::System);
+        assert_eq!(local[1].content, "still pending");
     }
 }

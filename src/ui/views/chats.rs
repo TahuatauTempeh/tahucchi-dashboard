@@ -690,7 +690,7 @@ fn active_backend_label(state: &AppState) -> String {
 }
 
 /// Downsamples Tahucchi's Discord avatar via nearest-neighbor to a crisp pixelated `24×24` texture.
-fn ensure_pixelated_bot_avatar(ctx: &egui::Context, state: &mut AppState) {
+pub(crate) fn ensure_pixelated_bot_avatar(ctx: &egui::Context, state: &mut AppState) {
     if state.bot_avatar_texture.is_some() {
         return;
     }

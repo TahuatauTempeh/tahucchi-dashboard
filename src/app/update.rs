@@ -52,6 +52,10 @@ pub fn handle_message(
         AppMessage::CloseRadialNav => {
             state.radial_nav_open = false;
         }
+        AppMessage::DismissStartupSync => {
+            state.startup_sync_pending = false;
+            state.startup_sync_error = None;
+        }
         AppMessage::ToggleChatRail => {
             state.chat_rail_open = !state.chat_rail_open;
         }
@@ -224,6 +228,10 @@ pub fn handle_message(
         }
         AppMessage::RefreshData => {
             state.last_refresh = Instant::now();
+            if state.startup_sync_pending {
+                state.startup_sync_error = None;
+                state.startup_sync_started_at = Instant::now();
+            }
             effects.trigger_refresh();
             db.send(DbCommand::Refresh);
         }
@@ -589,6 +597,7 @@ fn handle_send_chat(
             role: ChatUiRole::System,
             content: sys_reply,
             timestamp: now_hhmm,
+            created_unix: chrono::Utc::now().timestamp() as f64,
             mood: String::new(),
             detail: String::new(),
         });
@@ -602,6 +611,7 @@ fn handle_send_chat(
         role: ChatUiRole::User,
         content: text.clone(),
         timestamp: now_hhmm,
+        created_unix: chrono::Utc::now().timestamp() as f64,
         mood: String::new(),
         detail: String::new(),
     });

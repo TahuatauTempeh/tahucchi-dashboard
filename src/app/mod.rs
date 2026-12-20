@@ -95,6 +95,18 @@ impl TahucchiDashboardApp {
         for evt in self.db.poll_events() {
             match evt {
                 DbEvent::Snapshot(snap) => {
+                    state::prune_synced_chat_entries(
+                        &mut self.state.chat_local_entries,
+                        &snap.messages,
+                    );
+                    if self.state.startup_sync_pending {
+                        if snap.connected && snap.error.is_none() {
+                            self.state.startup_sync_pending = false;
+                            self.state.startup_sync_error = None;
+                        } else if let Some(ref err) = snap.error {
+                            self.state.startup_sync_error = Some(err.clone());
+                        }
+                    }
                     self.state.snapshot = snap;
                     if self.state.selected_user_id.is_none() {
                         self.state.selected_user_id = self
@@ -179,6 +191,7 @@ impl TahucchiDashboardApp {
                         role: ChatUiRole::Assistant,
                         content: reply.reply.clone(),
                         timestamp: now_hhmm,
+                        created_unix: chrono::Utc::now().timestamp() as f64,
                         mood,
                         detail,
                     });
@@ -203,6 +216,7 @@ impl TahucchiDashboardApp {
                         role: ChatUiRole::System,
                         content: format!("Reply failed: {err}"),
                         timestamp: now_hhmm,
+                        created_unix: chrono::Utc::now().timestamp() as f64,
                         mood: String::new(),
                         detail: String::new(),
                     });
@@ -232,7 +246,9 @@ impl eframe::App for TahucchiDashboardApp {
         let is_running = self.runner.is_running();
         let animating = self.state.radial_nav_open
             || (self.state.radial_anim > 0.005 && self.state.radial_anim < 0.995)
-            || self.state.chat_busy;
+            || self.state.chat_busy
+            || self.state.startup_sync_pending
+            || self.state.startup_sync_fade > 0.01;
         if is_running || animating || self.state.active_route == state::Route::Overview {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if self.music.playing && !self.music.paused {
