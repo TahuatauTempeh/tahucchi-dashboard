@@ -238,11 +238,11 @@ pub fn render_radial_nav(
 
     // 2. Expanded semi-circle backdrop ring + live directional wedge + fanned tab pills
     if anim > 0.02 {
-        let angles_deg: [f32; 5] = [-60.0, -30.0, 0.0, 30.0, 60.0];
+        let angles_deg: [f32; 5] = [-56.0, -28.0, 0.0, 28.0, 56.0];
         let icons: [&str; 5] = ["[O]", "[C]", "[*]", "[#]", "[%]"];
-        let outer_r = 178.0 * anim;
-        let inner_r = 56.0;
-        let item_r = 136.0 * anim;
+        let outer_r = 228.0 * anim;
+        let inner_r = 44.0;
+        let item_r = 148.0 * anim;
 
         // Compute which slice the mouse is pointing at
         let pointed_idx: Option<usize> = if state.radial_nav_open {
@@ -250,7 +250,7 @@ pub fn render_radial_nav(
                 let dx = ptr.x - hub.x;
                 let dy = ptr.y - hub.y;
                 let dist = (dx * dx + dy * dy).sqrt();
-                if dx < -8.0 || dist < 42.0 || dist > 235.0 {
+                if dx < -8.0 || dist < 42.0 || dist > 255.0 {
                     return None;
                 }
                 let deg = dy.atan2(dx).to_degrees();
@@ -267,7 +267,7 @@ pub fn render_radial_nav(
             None
         };
 
-        let area_size = Vec2::new(235.0, 380.0);
+        let area_size = Vec2::new(260.0, 480.0);
         egui::Area::new(egui::Id::new("radial_nav_arc"))
             .order(egui::Order::Foreground)
             .fixed_pos(Pos2::new(hub.x, hub.y - area_size.y * 0.5))
@@ -308,10 +308,10 @@ pub fn render_radial_nav(
                     );
                 }
 
-                // Live mouse-tracking 30° directional wedge highlight + guide ray
+                // Live mouse-tracking 28° directional wedge highlight + guide ray
                 if let Some(pidx) = pointed_idx {
                     let center_deg = angles_deg[pidx];
-                    let half_span = 15.0_f32;
+                    let half_span = 14.0_f32;
                     let segs = 12usize;
                     let mut wedge = Vec::with_capacity((segs + 1) * 2);
                     for s in 0..=segs {
@@ -414,8 +414,47 @@ pub fn render_radial_nav(
                     }
                 }
 
+                // Clean center hub semi-circle with subtle close mark (replaces docked trigger while open)
+                let hub_r = inner_r * anim;
+                let mut hub_pts = Vec::with_capacity(20);
+                hub_pts.push(hub);
+                for step in 0..=18 {
+                    let a = (-90.0_f32 + (step as f32) * 10.0).to_radians();
+                    hub_pts.push(Pos2::new(hub.x + a.cos() * hub_r, hub.y + a.sin() * hub_r));
+                }
+                let hub_col = theme.accent.gamma_multiply(anim);
+                painter.add(egui::Shape::convex_polygon(
+                    hub_pts,
+                    hub_col,
+                    Stroke::new(1.5_f32, theme.border.gamma_multiply(anim)),
+                ));
+                let x_galley = painter.layout_no_wrap(
+                    "×".to_owned(),
+                    FontId::proportional(16.0),
+                    Color32::WHITE.gamma_multiply(anim),
+                );
+                painter.galley(
+                    Pos2::new(
+                        hub.x + hub_r * 0.42 - x_galley.size().x * 0.5,
+                        hub.y - x_galley.size().y * 0.5,
+                    ),
+                    x_galley,
+                    Color32::WHITE.gamma_multiply(anim),
+                );
+                let hub_rect = Rect::from_min_max(
+                    Pos2::new(hub.x, hub.y - hub_r),
+                    Pos2::new(hub.x + hub_r, hub.y + hub_r),
+                );
+                let hub_resp = ui.interact(
+                    hub_rect,
+                    egui::Id::new("radial_nav_hub_close"),
+                    Sense::click(),
+                );
+
                 if let Some(idx) = item_clicked {
                     messages.push(AppMessage::Navigate(Route::from_index(idx)));
+                    messages.push(AppMessage::CloseRadialNav);
+                } else if hub_resp.on_hover_text("Close navigation").clicked() {
                     messages.push(AppMessage::CloseRadialNav);
                 } else if arc_resp.clicked() {
                     if let Some(pidx) = pointed_idx {
@@ -426,90 +465,84 @@ pub fn render_radial_nav(
             });
     }
 
-    // 3. Docked left-edge semi-circle trigger showing ONLY the active tab
-    let trig_w = if state.radial_nav_open { 56.0 } else { 52.0 };
-    let trig_h = 104.0;
-    egui::Area::new(egui::Id::new("radial_nav_trigger"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(Pos2::new(hub.x, hub.y - trig_h * 0.5))
-        .show(ctx, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(trig_w, trig_h), Sense::click());
-            let hovered = resp.hovered();
-            let draw_w = if hovered { rect.width() + 4.0 } else { rect.width() };
-            let draw_rect = Rect::from_min_size(rect.min, Vec2::new(draw_w, rect.height()));
-            let corner = CornerRadius {
-                nw: 0,
-                sw: 0,
-                ne: 52,
-                se: 52,
-            };
-            let fill = if state.radial_nav_open {
-                theme.accent
-            } else if hovered {
-                theme.select_bg
-            } else {
-                theme.bg_card
-            };
-            let fg = if state.radial_nav_open {
-                Color32::WHITE
-            } else {
-                theme.text_primary
-            };
-            ui.painter().rect_filled(draw_rect, corner, fill);
-            ui.painter().rect_stroke(
-                draw_rect,
-                corner,
-                Stroke::new(2.0_f32, theme.accent),
-                StrokeKind::Inside,
-            );
-            // Tiny radial indicator dot
-            ui.painter().circle_filled(
-                Pos2::new(draw_rect.left() + 8.0, draw_rect.top() + 18.0),
-                3.0,
-                if state.radial_nav_open {
-                    Color32::WHITE
+    // 3. Docked left-edge semi-circle trigger (hidden completely while radial menu is open)
+    if !state.radial_nav_open && anim < 0.05 {
+        let trig_w = 52.0;
+        let trig_h = 104.0;
+        egui::Area::new(egui::Id::new("radial_nav_trigger"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(Pos2::new(hub.x, hub.y - trig_h * 0.5))
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(trig_w, trig_h), Sense::click());
+                let hovered = resp.hovered();
+                let draw_w = if hovered { rect.width() + 4.0 } else { rect.width() };
+                let draw_rect = Rect::from_min_size(rect.min, Vec2::new(draw_w, rect.height()));
+                let corner = CornerRadius {
+                    nw: 0,
+                    sw: 0,
+                    ne: 52,
+                    se: 52,
+                };
+                let fill = if hovered {
+                    theme.select_bg
                 } else {
-                    theme.accent
-                },
-            );
+                    theme.bg_card
+                };
+                let fg = theme.text_primary;
+                ui.painter().rect_filled(draw_rect, corner, fill);
+                ui.painter().rect_stroke(
+                    draw_rect,
+                    corner,
+                    Stroke::new(2.0_f32, theme.accent),
+                    StrokeKind::Inside,
+                );
+                // Tiny radial indicator dot
+                ui.painter().circle_filled(
+                    Pos2::new(draw_rect.left() + 8.0, draw_rect.top() + 18.0),
+                    3.0,
+                    theme.accent,
+                );
 
-            let active_label = state.active_route.label();
-            let short = match state.active_route {
-                Route::Overview => "OVR",
-                Route::Chats => "CHT",
-                Route::Customize => "CST",
-                Route::Servers => "SRV",
-                Route::Usage => "USG",
-                Route::Settings => "SET",
-            };
-            let galley = ui
-                .painter()
-                .layout_no_wrap(short.to_owned(), FontId::proportional(11.0), fg);
-            ui.painter().galley(
-                Pos2::new(
-                    draw_rect.center().x - galley.size().x * 0.5 - 2.0,
-                    draw_rect.center().y - galley.size().y * 0.5 - 7.0,
-                ),
-                galley,
-                fg,
-            );
-            let hint_txt = if state.radial_nav_open { "<" } else { ">" };
-            let h_galley = ui
-                .painter()
-                .layout_no_wrap(hint_txt.to_owned(), FontId::proportional(12.0), fg);
-            ui.painter().galley(
-                Pos2::new(
-                    draw_rect.center().x - h_galley.size().x * 0.5 - 2.0,
-                    draw_rect.center().y - h_galley.size().y * 0.5 + 10.0,
-                ),
-                h_galley,
-                fg,
-            );
+                let active_label = state.active_route.label();
+                let short = match state.active_route {
+                    Route::Overview => "OVR",
+                    Route::Chats => "CHT",
+                    Route::Customize => "CST",
+                    Route::Servers => "SRV",
+                    Route::Usage => "USG",
+                    Route::Settings => "SET",
+                };
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(short.to_owned(), FontId::proportional(11.0), fg);
+                ui.painter().galley(
+                    Pos2::new(
+                        draw_rect.center().x - galley.size().x * 0.5 - 2.0,
+                        draw_rect.center().y - galley.size().y * 0.5 - 7.0,
+                    ),
+                    galley,
+                    fg,
+                );
+                let h_galley = ui
+                    .painter()
+                    .layout_no_wrap(">".to_owned(), FontId::proportional(12.0), fg);
+                ui.painter().galley(
+                    Pos2::new(
+                        draw_rect.center().x - h_galley.size().x * 0.5 - 2.0,
+                        draw_rect.center().y - h_galley.size().y * 0.5 + 10.0,
+                    ),
+                    h_galley,
+                    fg,
+                );
 
-            if resp.on_hover_text(format!("Active: {active_label} — click to switch tabs")).clicked() {
-                messages.push(AppMessage::ToggleRadialNav);
-            }
-        });
+                if resp
+                    .on_hover_text(format!("Active: {active_label} — click to switch tabs"))
+                    .clicked()
+                {
+                    messages.push(AppMessage::ToggleRadialNav);
+                }
+            });
+    }
 }
 
 pub fn gear_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Response {

@@ -34,7 +34,9 @@ pub fn render(
                 .show(ui, |ui| {
                     ui.set_width(204.0);
                     ui.set_min_height((total_h - 22.0).max(280.0));
-                    render_left_rail(ui, state, theme, &backend_label, messages);
+                    ui.vertical(|ui| {
+                        render_left_rail(ui, state, theme, &backend_label, messages);
+                    });
                 });
             ui.add_space(10.0);
         }
@@ -49,7 +51,9 @@ pub fn render(
             .show(ui, |ui| {
                 ui.set_width(card_w);
                 ui.set_min_height((total_h - 4.0).max(300.0));
-                render_chat_panel(ui, state, theme, total_h, messages);
+                ui.vertical(|ui| {
+                    render_chat_panel(ui, state, theme, card_w, total_h, messages);
+                });
             });
     });
 }
@@ -69,49 +73,51 @@ fn render_left_rail(
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width((ui.available_width() - 2.0).max(160.0));
-            ui.horizontal(|ui| {
-                draw_bot_avatar(ui, state, theme, 42.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Tahucchi")
-                            .font(FontId::proportional(13.0))
-                            .strong()
-                            .color(theme.text_primary),
-                    );
-                    let mood = if state.snapshot.mood.is_empty() {
-                        "warm"
-                    } else {
-                        &state.snapshot.mood
-                    };
-                    ui.label(
-                        RichText::new(format!("mood: {mood}"))
-                            .font(FontId::proportional(11.0))
-                            .color(theme.success),
-                    );
-                    ui.label(
-                        RichText::new(format!("session: {} tok", state.chat_session_tokens))
-                            .font(FontId::proportional(10.5))
-                            .color(theme.text_secondary),
-                    );
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    draw_bot_avatar(ui, state, theme, 42.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("Tahucchi")
+                                .font(FontId::proportional(13.0))
+                                .strong()
+                                .color(theme.text_primary),
+                        );
+                        let mood = if state.snapshot.mood.is_empty() {
+                            "warm"
+                        } else {
+                            &state.snapshot.mood
+                        };
+                        ui.label(
+                            RichText::new(format!("mood: {mood}"))
+                                .font(FontId::proportional(11.0))
+                                .color(theme.success),
+                        );
+                        ui.label(
+                            RichText::new(format!("session: {} tok", state.chat_session_tokens))
+                                .font(FontId::proportional(10.5))
+                                .color(theme.text_secondary),
+                        );
+                    });
                 });
-            });
 
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
-            badge_pill(
-                ui,
-                backend_label,
-                theme.bg_subtle,
-                theme.text_primary,
-                theme.border,
-            );
-            ui.add_space(3.0);
-            ui.label(
-                RichText::new("Configure mode in Settings")
-                    .font(FontId::proportional(10.0))
-                    .color(theme.text_secondary),
-            );
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(4.0);
+                badge_pill(
+                    ui,
+                    backend_label,
+                    theme.bg_subtle,
+                    theme.text_primary,
+                    theme.border,
+                );
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new("Configure mode in Settings")
+                        .font(FontId::proportional(10.0))
+                        .color(theme.text_secondary),
+                );
+            });
         });
 
     ui.add_space(10.0);
@@ -124,19 +130,21 @@ fn render_left_rail(
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width((ui.available_width() - 2.0).max(160.0));
-            ui.label(
-                RichText::new("QUICK COMMANDS")
-                    .font(FontId::proportional(10.0))
-                    .strong()
-                    .color(theme.text_secondary),
-            );
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                for cmd in QUICK_COMMANDS {
-                    if secondary_pill_btn(ui, theme, cmd, !state.chat_busy).clicked() {
-                        messages.push(AppMessage::SendChatMessage((*cmd).to_string()));
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("QUICK COMMANDS")
+                        .font(FontId::proportional(10.0))
+                        .strong()
+                        .color(theme.text_secondary),
+                );
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    for cmd in QUICK_COMMANDS {
+                        if secondary_pill_btn(ui, theme, cmd, !state.chat_busy).clicked() {
+                            messages.push(AppMessage::SendChatMessage((*cmd).to_string()));
+                        }
                     }
-                }
+                });
             });
         });
 
@@ -150,32 +158,34 @@ fn render_left_rail(
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width((ui.available_width() - 2.0).max(160.0));
-            ui.label(
-                RichText::new("CHAT PREFERENCES")
-                    .font(FontId::proportional(10.0))
-                    .strong()
-                    .color(theme.text_secondary),
-            );
-            ui.add_space(4.0);
-            let details_lbl = if state.config.chat_show_details {
-                "Details: Shown"
-            } else {
-                "Details: Hidden"
-            };
-            let ts_lbl = if state.config.chat_show_timestamps {
-                "Timestamps: On"
-            } else {
-                "Timestamps: Off"
-            };
-            ui.label(
-                RichText::new(format!("{details_lbl}  •  {ts_lbl}"))
-                    .font(FontId::proportional(10.5))
-                    .color(theme.text_secondary),
-            );
-            ui.add_space(6.0);
-            if secondary_pill_btn(ui, theme, "Open Chat Settings", true).clicked() {
-                messages.push(AppMessage::OpenSettingsSection("chats".to_string()));
-            }
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("CHAT PREFERENCES")
+                        .font(FontId::proportional(10.0))
+                        .strong()
+                        .color(theme.text_secondary),
+                );
+                ui.add_space(4.0);
+                let details_lbl = if state.config.chat_show_details {
+                    "Details: Shown"
+                } else {
+                    "Details: Hidden"
+                };
+                let ts_lbl = if state.config.chat_show_timestamps {
+                    "Timestamps: On"
+                } else {
+                    "Timestamps: Off"
+                };
+                ui.label(
+                    RichText::new(format!("{details_lbl}  •  {ts_lbl}"))
+                        .font(FontId::proportional(10.5))
+                        .color(theme.text_secondary),
+                );
+                ui.add_space(6.0);
+                if secondary_pill_btn(ui, theme, "Open Chat Settings", true).clicked() {
+                    messages.push(AppMessage::OpenSettingsSection("chats".to_string()));
+                }
+            });
         });
 }
 
@@ -183,9 +193,11 @@ fn render_chat_panel(
     ui: &mut Ui,
     state: &mut AppState,
     theme: &ThemePalette,
+    card_w: f32,
     total_h: f32,
     messages: &mut Vec<AppMessage>,
 ) {
+    let inner_w = (card_w - 24.0).max(220.0);
     // 1. Header bar (no Clear / Export buttons — everything syncs to Supabase)
     Frame::new()
         .fill(theme.bg_subtle)
@@ -198,6 +210,7 @@ fn render_chat_panel(
         })
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
+            ui.set_width(inner_w);
             ui.horizontal(|ui| {
                 let toggle_lbl = if state.chat_rail_open { "[<]" } else { "[>]" };
                 if secondary_pill_btn(ui, theme, toggle_lbl, true)
@@ -240,13 +253,14 @@ fn render_chat_panel(
 
     // 2. Scrollable chatbot bubble stream
     let stream_h = (total_h - 122.0).max(180.0);
-    let max_bubble_w = (ui.available_width() * 0.72).max(200.0);
+    let max_bubble_w = (card_w * 0.72).max(200.0);
     ScrollArea::vertical()
         .id_salt("tahucchi_chats_scroll")
+        .min_scrolled_height(stream_h)
         .max_height(stream_h)
         .stick_to_bottom(true)
         .show(ui, |ui| {
-            ui.set_width((ui.available_width() - 6.0).max(220.0));
+            ui.set_width((card_w - 8.0).max(220.0));
             ui.add_space(10.0);
 
             // Welcome system banner
@@ -335,58 +349,63 @@ fn render_chat_panel(
         })
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.label(
-                RichText::new("Enter to send  •  Up / Down history  •  /help for commands")
-                    .font(FontId::proportional(10.0))
-                    .color(theme.text_secondary),
-            );
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let input_w = (ui.available_width() - 82.0).max(160.0);
-                let resp = ui.add_enabled(
-                    !state.chat_busy,
-                    TextEdit::singleline(&mut state.chat_input)
-                        .hint_text("Message Tahucchi or type /command...")
-                        .desired_width(input_w),
+            ui.set_width(inner_w);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Enter to send  •  Up / Down history  •  /help for commands")
+                        .font(FontId::proportional(10.0))
+                        .color(theme.text_secondary),
                 );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let input_w = (inner_w - 82.0).max(160.0);
+                    let resp = ui.add_enabled(
+                        !state.chat_busy,
+                        TextEdit::singleline(&mut state.chat_input)
+                            .hint_text("Message Tahucchi or type /command...")
+                            .desired_width(input_w),
+                    );
 
-                // History recall with Up / Down keys
-                if resp.has_focus() {
-                    if ui.input(|i| i.key_pressed(egui::Key::ArrowUp))
-                        && state.chat_history_idx > 0
-                    {
-                        state.chat_history_idx -= 1;
-                        if let Some(prev) = state.chat_history_nav.get(state.chat_history_idx) {
-                            state.chat_input = prev.clone();
-                        }
-                    } else if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
-                        if state.chat_history_idx + 1 < state.chat_history_nav.len() {
-                            state.chat_history_idx += 1;
-                            if let Some(next) = state.chat_history_nav.get(state.chat_history_idx) {
-                                state.chat_input = next.clone();
+                    // History recall with Up / Down keys
+                    if resp.has_focus() {
+                        if ui.input(|i| i.key_pressed(egui::Key::ArrowUp))
+                            && state.chat_history_idx > 0
+                        {
+                            state.chat_history_idx -= 1;
+                            if let Some(prev) = state.chat_history_nav.get(state.chat_history_idx) {
+                                state.chat_input = prev.clone();
                             }
-                        } else {
-                            state.chat_history_idx = state.chat_history_nav.len();
-                            state.chat_input.clear();
+                        } else if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                            if state.chat_history_idx + 1 < state.chat_history_nav.len() {
+                                state.chat_history_idx += 1;
+                                if let Some(next) =
+                                    state.chat_history_nav.get(state.chat_history_idx)
+                                {
+                                    state.chat_input = next.clone();
+                                }
+                            } else {
+                                state.chat_history_idx = state.chat_history_nav.len();
+                                state.chat_input.clear();
+                            }
                         }
                     }
-                }
 
-                let pressed_enter =
-                    resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let clicked_send = primary_pill_btn(
-                    ui,
-                    theme,
-                    "Send",
-                    !state.chat_busy && !state.chat_input.trim().is_empty(),
-                )
-                .clicked();
+                    let pressed_enter =
+                        resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let clicked_send = primary_pill_btn(
+                        ui,
+                        theme,
+                        "Send",
+                        !state.chat_busy && !state.chat_input.trim().is_empty(),
+                    )
+                    .clicked();
 
-                if (pressed_enter || clicked_send) && !state.chat_input.trim().is_empty() {
-                    let text = std::mem::take(&mut state.chat_input);
-                    messages.push(AppMessage::SendChatMessage(text));
-                    resp.request_focus();
-                }
+                    if (pressed_enter || clicked_send) && !state.chat_input.trim().is_empty() {
+                        let text = std::mem::take(&mut state.chat_input);
+                        messages.push(AppMessage::SendChatMessage(text));
+                        resp.request_focus();
+                    }
+                });
             });
         });
 }
