@@ -21,9 +21,9 @@ pub fn render(
 ) {
     ensure_pixelated_bot_avatar(ui.ctx(), state);
 
-    let total_h = ui.available_height().max(320.0);
+    let card_w = ui.available_width().max(280.0);
+    let card_h = ui.available_height().max(300.0);
     let backend_label = active_backend_label(state);
-    let card_w = (ui.available_width() - 4.0).max(280.0);
 
     Frame::new()
         .fill(theme.bg_card)
@@ -32,9 +32,10 @@ pub fn render(
         .inner_margin(Margin::same(0))
         .show(ui, |ui| {
             ui.set_width(card_w);
-            ui.set_min_height((total_h - 4.0).max(300.0));
+            ui.set_height(card_h);
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.vertical(|ui| {
-                render_chat_panel(ui, state, theme, card_w, total_h, messages);
+                render_chat_panel(ui, state, theme, card_w, messages);
             });
         });
 
@@ -238,17 +239,16 @@ fn render_chat_panel(
     state: &mut AppState,
     theme: &ThemePalette,
     card_w: f32,
-    total_h: f32,
     messages: &mut Vec<AppMessage>,
 ) {
     let inner_w = (card_w - 24.0).max(220.0);
-    // 1. Header bar (no Clear / Export buttons — everything syncs to Supabase)
+    // 1. Flush header bar (outer card owns the border; 1px divider separates stream)
     Frame::new()
         .fill(theme.bg_subtle)
-        .stroke(Stroke::new(1.0_f32, theme.border))
+        .stroke(Stroke::NONE)
         .corner_radius(CornerRadius {
-            nw: 12,
-            ne: 12,
+            nw: 11,
+            ne: 11,
             sw: 0,
             se: 0,
         })
@@ -287,11 +287,13 @@ fn render_chat_panel(
             });
         });
 
-    ui.add_space(4.0);
+    let (top_div, _) = ui.allocate_exact_size(Vec2::new(card_w, 1.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(top_div, CornerRadius::ZERO, theme.border);
 
-    // 2. Scrollable chatbot bubble stream
-    let stream_w = (card_w - 8.0).max(220.0);
-    let stream_h = (total_h - 128.0).max(180.0);
+    // 2. Scrollable chatbot bubble stream filling exact height between header & composer dividers
+    let stream_w = card_w;
+    let stream_h = (ui.available_height() - 63.0).max(160.0);
     let max_bubble_w = (card_w * 0.68).max(200.0);
     ScrollArea::vertical()
         .id_salt("tahucchi_chats_scroll")
@@ -300,6 +302,7 @@ fn render_chat_panel(
         .stick_to_bottom(true)
         .show(ui, |ui| {
             ui.set_width(stream_w);
+            ui.spacing_mut().item_spacing.y = 4.0;
             ui.add_space(10.0);
 
             // Welcome system banner
@@ -385,28 +388,32 @@ fn render_chat_panel(
             ui.add_space(6.0);
         });
 
-    // 3. Pill-shaped bottom composer
+    let (bot_div, _) = ui.allocate_exact_size(Vec2::new(card_w, 1.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(bot_div, CornerRadius::ZERO, theme.border);
+
+    // 3. Flush bottom composer (outer card owns the border; Send aligns with right padding)
     Frame::new()
         .fill(theme.bg_subtle)
-        .stroke(Stroke::new(1.0_f32, theme.border))
+        .stroke(Stroke::NONE)
         .corner_radius(CornerRadius {
             nw: 0,
             ne: 0,
-            sw: 12,
-            se: 12,
+            sw: 11,
+            se: 11,
         })
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(inner_w);
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 ui.label(
                     RichText::new("Enter to send  •  Up / Down history  •  /help for commands")
                         .font(FontId::proportional(10.0))
                         .color(theme.text_secondary),
                 );
-                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let input_w = (inner_w - 82.0).max(160.0);
+                    let input_w = (inner_w - 78.0).max(160.0);
                     let resp = ui.add_enabled(
                         !state.chat_busy,
                         TextEdit::singleline(&mut state.chat_input)
