@@ -4,7 +4,7 @@
 // icon buttons (gear/help), and the Wispbyte startup sync loading screen.
 
 use crate::app::message::AppMessage;
-use crate::app::state::{AppState, Route};
+use crate::app::state::{AppState, NotificationKind, Route};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
     self, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, Response, RichText, Sense,
@@ -204,6 +204,7 @@ pub fn render_radial_nav(
     ctx: &egui::Context,
     state: &mut AppState,
     theme: &ThemePalette,
+    reveal_t: f32,
     messages: &mut Vec<AppMessage>,
 ) {
     let target = if state.radial_nav_open { 1.0_f32 } else { 0.0_f32 };
@@ -474,9 +475,10 @@ pub fn render_radial_nav(
     if !state.radial_nav_open && anim < 0.05 {
         let trig_w = 52.0;
         let trig_h = 104.0;
+        let slide_x = hub.x - (1.0 - reveal_t.clamp(0.0, 1.0)) * 56.0;
         egui::Area::new(egui::Id::new("radial_nav_trigger"))
             .order(egui::Order::Foreground)
-            .fixed_pos(Pos2::new(hub.x, hub.y - trig_h * 0.5))
+            .fixed_pos(Pos2::new(slide_x, hub.y - trig_h * 0.5))
             .show(ctx, |ui| {
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(trig_w, trig_h), Sense::click());
                 let hovered = resp.hovered();
@@ -674,6 +676,514 @@ pub fn help_icon_btn(ui: &mut Ui, theme: &ThemePalette, active: bool) -> Respons
         );
     }
     response.on_hover_text("Page Help")
+}
+
+/* ---------- NOTIFICATION BELL BUTTON ---------- */
+
+// bell_icon_btn(ui, theme, active, unread_count) -> Response
+// └── draws the round 28x28 header bell button with an unread count badge
+pub fn bell_icon_btn(
+    ui: &mut Ui,
+    theme: &ThemePalette,
+    active: bool,
+    unread_count: usize,
+) -> Response {
+    let desired = Vec2::new(28.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("bell_hover"),
+            response.hovered(),
+            0.12,
+        );
+        let pressed = response.is_pointer_button_down_on();
+        let draw_rect = if pressed {
+            rect.translate(Vec2::new(0.0, 1.0))
+        } else {
+            rect
+        };
+        let (fill, fg, border) = if active {
+            (
+                lerp_color(theme.accent, theme.accent_hover, hover_t),
+                Color32::WHITE,
+                Stroke::NONE,
+            )
+        } else {
+            (
+                lerp_color(theme.btn_sec_bg, theme.btn_sec_hover, hover_t),
+                theme.btn_sec_fg,
+                Stroke::new(
+                    1.0_f32,
+                    lerp_color(theme.btn_sec_outline, theme.accent, hover_t * 0.65),
+                ),
+            )
+        };
+        let radius = CornerRadius::same(14);
+        if !pressed {
+            ui.painter().rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 1.2)),
+                radius,
+                Color32::from_black_alpha((16.0 + hover_t * 20.0) as u8),
+            );
+        }
+        ui.painter().rect_filled(draw_rect, radius, fill);
+        if border != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(draw_rect, radius, border, StrokeKind::Inside);
+        }
+
+        // simple crisp bell shape in the center of the circle
+        let c = draw_rect.center();
+        let dome = vec![
+            Pos2::new(c.x - 5.5, c.y + 3.0),
+            Pos2::new(c.x - 4.0, c.y - 4.0),
+            Pos2::new(c.x, c.y - 6.2),
+            Pos2::new(c.x + 4.0, c.y - 4.0),
+            Pos2::new(c.x + 5.5, c.y + 3.0),
+        ];
+        ui.painter()
+            .add(egui::Shape::convex_polygon(dome, fg, Stroke::NONE));
+        ui.painter().line_segment(
+            [Pos2::new(c.x - 6.8, c.y + 3.0), Pos2::new(c.x + 6.8, c.y + 3.0)],
+            Stroke::new(1.8_f32, fg),
+        );
+        ui.painter().circle_filled(Pos2::new(c.x, c.y + 5.6), 1.8, fg);
+
+        // red unread dot / count badge on the top-right corner when unread > 0
+        if unread_count > 0 {
+            let badge_center = Pos2::new(draw_rect.right() - 4.0, draw_rect.top() + 5.0);
+            ui.painter()
+                .circle_filled(badge_center, 6.2, theme.danger);
+            let txt = if unread_count > 9 {
+                "9+".to_string()
+            } else {
+                unread_count.to_string()
+            };
+            let galley = ui
+                .painter()
+                .layout_no_wrap(txt, FontId::proportional(8.5), Color32::WHITE);
+            ui.painter().galley(
+                Pos2::new(
+                    badge_center.x - galley.size().x * 0.5,
+                    badge_center.y - galley.size().y * 0.5,
+                ),
+                galley,
+                Color32::WHITE,
+            );
+        }
+    }
+    let tip = if unread_count > 0 {
+        format!("Notifications ({unread_count} unread)")
+    } else {
+        "Notifications".to_string()
+    };
+    response.on_hover_text(tip)
+}
+
+/* ---------- ANIMATED REFRESH PILL BUTTON ---------- */
+
+// refresh_pill_btn(ui, theme, refresh_progress) -> Response
+// └── pill button with a spinning circular arrow that animates smoothly for 1.5s when clicked
+pub fn refresh_pill_btn(ui: &mut Ui, theme: &ThemePalette, refresh_progress: f32) -> Response {
+    let spinning = refresh_progress > 0.01;
+    let galley = ui.painter().layout_no_wrap(
+        "Refresh".to_owned(),
+        FontId::proportional(12.5),
+        theme.btn_sec_fg,
+    );
+    let desired = Vec2::new((galley.size().x + 42.0).max(86.0), 28.0);
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hover_t = ui.ctx().animate_bool_with_time(
+            response.id.with("refresh_hover"),
+            response.hovered(),
+            0.12,
+        );
+        let pressed = response.is_pointer_button_down_on();
+        let draw_rect = if pressed {
+            rect.translate(Vec2::new(0.0, 1.0))
+        } else {
+            rect
+        };
+        let fill = if spinning {
+            lerp_color(theme.btn_sec_bg, theme.select_bg, 0.5 + hover_t * 0.3)
+        } else {
+            lerp_color(theme.btn_sec_bg, theme.btn_sec_hover, hover_t)
+        };
+        let border = Stroke::new(
+            1.0_f32,
+            if spinning {
+                theme.accent
+            } else {
+                lerp_color(theme.btn_sec_outline, theme.accent, hover_t * 0.5)
+            },
+        );
+        let radius = CornerRadius::same(14);
+        if !pressed {
+            ui.painter().rect_filled(
+                draw_rect.translate(Vec2::new(0.0, 1.2)),
+                radius,
+                Color32::from_black_alpha((16.0 + hover_t * 20.0) as u8),
+            );
+        }
+        ui.painter().rect_filled(draw_rect, radius, fill);
+        ui.painter()
+            .rect_stroke(draw_rect, radius, border, StrokeKind::Inside);
+
+        // rotating arc + arrow tip on the left side of the label (2 full spins over 1.5s)
+        let icon_center = Pos2::new(draw_rect.left() + 14.0, draw_rect.center().y);
+        let base_ang = if spinning {
+            (1.0 - refresh_progress) * std::f32::consts::TAU * 2.0
+        } else {
+            0.0
+        };
+        let arc_r = 5.5_f32;
+        let arc_col = if spinning {
+            theme.accent
+        } else {
+            theme.btn_sec_fg
+        };
+        let segs = 12usize;
+        let span = std::f32::consts::TAU * 0.76;
+        let mut pts = Vec::with_capacity(segs + 1);
+        for i in 0..=segs {
+            let a = base_ang + (i as f32 / segs as f32) * span;
+            pts.push(Pos2::new(
+                icon_center.x + a.cos() * arc_r,
+                icon_center.y + a.sin() * arc_r,
+            ));
+        }
+        ui.painter()
+            .add(egui::Shape::line(pts, Stroke::new(1.8_f32, arc_col)));
+        let tip_a = base_ang + span;
+        let tip = Pos2::new(
+            icon_center.x + tip_a.cos() * arc_r,
+            icon_center.y + tip_a.sin() * arc_r,
+        );
+        let back1 = Pos2::new(
+            tip.x + (tip_a + 2.3).cos() * 4.0,
+            tip.y + (tip_a + 2.3).sin() * 4.0,
+        );
+        let back2 = Pos2::new(
+            tip.x + (tip_a + 0.9).cos() * 4.0,
+            tip.y + (tip_a + 0.9).sin() * 4.0,
+        );
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![tip, back1, back2],
+            arc_col,
+            Stroke::NONE,
+        ));
+
+        ui.painter().galley(
+            Pos2::new(
+                draw_rect.left() + 25.0,
+                draw_rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            theme.btn_sec_fg,
+        );
+    }
+    response.on_hover_text("Refresh data from Supabase / Discord")
+}
+
+/* ---------- NOTIFICATION CENTER POPUP ---------- */
+
+// render_notifications_popup(ctx, state, theme, messages)
+// └── shows the top-right bell dropdown with clickable notifications, dismiss buttons, and Clear All
+pub fn render_notifications_popup(
+    ctx: &egui::Context,
+    state: &AppState,
+    theme: &ThemePalette,
+    messages: &mut Vec<AppMessage>,
+) {
+    if !state.show_notifications_popup {
+        return;
+    }
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        messages.push(AppMessage::CloseNotificationsPopup);
+        return;
+    }
+
+    let screen = ctx.screen_rect();
+    // translucent scrim behind the popup so clicking outside closes it
+    egui::Area::new(egui::Id::new("notifications_popup_scrim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            let scrim_col = Color32::from_rgba_unmultiplied(
+                theme.text_primary.r(),
+                theme.text_primary.g(),
+                theme.text_primary.b(),
+                if theme.is_dark { 80 } else { 32 },
+            );
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, scrim_col);
+            if resp.clicked() {
+                messages.push(AppMessage::CloseNotificationsPopup);
+            }
+        });
+
+    let popup_w = 360.0_f32;
+    let anchor_pos = Pos2::new((screen.right() - popup_w - 16.0).max(16.0), screen.top() + 56.0);
+    egui::Area::new(egui::Id::new("notifications_popup_card"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(anchor_pos)
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(theme.bg_card)
+                .stroke(Stroke::new(1.5_f32, theme.border))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(popup_w - 24.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Notifications")
+                                    .font(FontId::proportional(14.0))
+                                    .strong()
+                                    .color(theme.text_primary),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if secondary_pill_btn(ui, theme, "Close", true).clicked() {
+                                    messages.push(AppMessage::CloseNotificationsPopup);
+                                }
+                                if !state.notifications.is_empty()
+                                    && secondary_pill_btn(ui, theme, "Clear All", true).clicked()
+                                {
+                                    messages.push(AppMessage::ClearNotifications);
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+
+                        if state.notifications.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.add_space(16.0);
+                                ui.label(
+                                    RichText::new("No notifications right now.")
+                                        .font(FontId::proportional(12.0))
+                                        .color(theme.text_secondary),
+                                );
+                                ui.add_space(16.0);
+                            });
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt("notifications_list_scroll")
+                                .max_height(320.0)
+                                .show(ui, |ui| {
+                                    for item in &state.notifications {
+                                        let (tag, accent) = match item.kind {
+                                            NotificationKind::Update => ("UPDATE", theme.accent),
+                                            NotificationKind::Error => ("ERROR", theme.danger),
+                                            NotificationKind::Warning => ("WARN", theme.warning),
+                                            NotificationKind::Info => ("INFO", theme.success),
+                                        };
+                                        Frame::new()
+                                            .fill(theme.bg_subtle)
+                                            .stroke(Stroke::new(1.0_f32, theme.border))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .inner_margin(Margin::symmetric(10, 8))
+                                            .show(ui, |ui| {
+                                                ui.set_width((ui.available_width() - 2.0).max(200.0));
+                                                ui.vertical(|ui| {
+                                                    ui.horizontal(|ui| {
+                                                        badge_pill(
+                                                            ui,
+                                                            tag,
+                                                            theme.bg_card,
+                                                            accent,
+                                                            accent,
+                                                        );
+                                                        ui.label(
+                                                            RichText::new(&item.timestamp)
+                                                                .font(FontId::proportional(10.0))
+                                                                .color(theme.text_secondary),
+                                                        );
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(
+                                                                egui::Align::Center,
+                                                            ),
+                                                            |ui| {
+                                                                if ui
+                                                                    .small_button("×")
+                                                                    .on_hover_text("Dismiss")
+                                                                    .clicked()
+                                                                {
+                                                                    messages.push(
+                                                                        AppMessage::DismissNotification(
+                                                                            item.id,
+                                                                        ),
+                                                                    );
+                                                                }
+                                                            },
+                                                        );
+                                                    });
+                                                    ui.add_space(4.0);
+                                                    let title_resp = ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(&item.title)
+                                                                .font(FontId::proportional(12.0))
+                                                                .strong()
+                                                                .color(theme.text_primary),
+                                                        )
+                                                        .wrap()
+                                                        .sense(Sense::click()),
+                                                    );
+                                                    let body_resp = ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(&item.body)
+                                                                .font(FontId::proportional(11.0))
+                                                                .color(theme.text_secondary),
+                                                        )
+                                                        .wrap()
+                                                        .sense(Sense::click()),
+                                                    );
+                                                    if title_resp.clicked() || body_resp.clicked() {
+                                                        messages.push(
+                                                            AppMessage::ClickNotification(item.id),
+                                                        );
+                                                    }
+                                                });
+                                            });
+                                        ui.add_space(6.0);
+                                    }
+                                });
+                        }
+                    });
+                });
+        });
+}
+
+/* ---------- SWIPEABLE TOP NOTIFICATION TOAST ---------- */
+
+// render_top_toasts(ctx, state, theme, messages)
+// └── pops the newest notification down from the top edge; swipe left or right to dismiss it
+pub fn render_top_toasts(
+    ctx: &egui::Context,
+    state: &mut AppState,
+    theme: &ThemePalette,
+    messages: &mut Vec<AppMessage>,
+) {
+    // find the newest notification that hasn't been dismissed and is still under 6.5s old
+    let Some(idx) = state.notifications.iter().position(|n| {
+        !n.toast_dismissed && n.toast_shown_at.elapsed() < std::time::Duration::from_millis(6500)
+    }) else {
+        return;
+    };
+
+    let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.05);
+    let item = &mut state.notifications[idx];
+    let age = item.toast_shown_at.elapsed().as_secs_f32();
+    // slide smoothly down from above the window during the first 0.35s
+    let enter_t = (age / 0.35_f32).clamp(0.0, 1.0);
+    let ease_in = 1.0 - (1.0 - enter_t).powi(3);
+    // fade out nicely during the last 0.6s
+    let exit_alpha = if age > 5.9 {
+        ((6.5 - age) / 0.6).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let drag_fade = (1.0 - (item.toast_drag_x.abs() / 160.0)).clamp(0.15, 1.0);
+    let alpha = (ease_in * exit_alpha * drag_fade).clamp(0.0, 1.0);
+
+    let (tag, accent) = match item.kind {
+        NotificationKind::Update => ("UPDATE", theme.accent),
+        NotificationKind::Error => ("ERROR", theme.danger),
+        NotificationKind::Warning => ("WARN", theme.warning),
+        NotificationKind::Info => ("INFO", theme.success),
+    };
+
+    let screen = ctx.screen_rect();
+    let toast_w = 340.0_f32.min((screen.width() - 32.0).max(220.0));
+    let base_x = screen.center().x - toast_w * 0.5 + item.toast_drag_x;
+    let base_y = screen.top() - 68.0 + ease_in * 80.0;
+    let toast_id = item.id;
+    let title = item.title.clone();
+    let body = item.body.clone();
+
+    let mut dragged = false;
+    let mut drag_stopped = false;
+    let mut clicked = false;
+    let mut dismiss_clicked = false;
+
+    egui::Area::new(egui::Id::new(("top_toast_area", toast_id)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(Pos2::new(base_x, base_y))
+        .show(ctx, |ui| {
+            ui.multiply_opacity(alpha);
+            let frame_resp = Frame::new()
+                .fill(theme.bg_card)
+                .stroke(Stroke::new(1.5_f32, accent))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width(toast_w - 24.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            badge_pill(ui, tag, theme.bg_subtle, accent, accent);
+                            ui.label(
+                                RichText::new("swipe ← / → to dismiss")
+                                    .font(FontId::proportional(9.5))
+                                    .color(theme.text_secondary),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("×").clicked() {
+                                    dismiss_clicked = true;
+                                }
+                            });
+                        });
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new(&title)
+                                .font(FontId::proportional(12.0))
+                                .strong()
+                                .color(theme.text_primary),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&body)
+                                    .font(FontId::proportional(11.0))
+                                    .color(theme.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+
+            let interact = ui.interact(
+                frame_resp.response.rect,
+                egui::Id::new(("top_toast_drag", toast_id)),
+                Sense::click_and_drag(),
+            );
+            if interact.dragged() {
+                item.toast_drag_x += interact.drag_delta().x;
+                dragged = true;
+            }
+            if interact.drag_stopped() {
+                drag_stopped = true;
+            }
+            if interact.clicked() && item.toast_drag_x.abs() < 6.0 {
+                clicked = true;
+            }
+        });
+
+    if dismiss_clicked {
+        messages.push(AppMessage::DismissToast(toast_id));
+    } else if clicked {
+        messages.push(AppMessage::ClickNotification(toast_id));
+    } else if drag_stopped && item.toast_drag_x.abs() > 64.0 {
+        messages.push(AppMessage::DismissToast(toast_id));
+    } else if !dragged && item.toast_drag_x.abs() > 0.5 {
+        // spring gently back to center if released before the swipe threshold
+        let spring = (1.0 - dt * 12.0).clamp(0.0, 1.0);
+        item.toast_drag_x *= spring;
+        if item.toast_drag_x.abs() < 0.8 {
+            item.toast_drag_x = 0.0;
+        }
+    }
 }
 
 // --- STARTUP WISPBYTE SYNC LOADING SCREEN ---

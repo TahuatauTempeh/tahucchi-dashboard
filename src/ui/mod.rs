@@ -12,12 +12,13 @@ pub mod theme;
 pub mod views;
 
 use crate::app::message::AppMessage;
-use crate::app::state::{AppState, Route, UpdateState};
+use crate::app::state::{AppState, Route};
 use crate::services::music_service::{format_mm_ss, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
-    badge_pill, danger_pill_btn, gear_icon_btn, help_icon_btn, primary_pill_btn,
-    render_radial_nav, render_sync_loading_screen, secondary_pill_btn,
+    badge_pill, bell_icon_btn, danger_pill_btn, gear_icon_btn, help_icon_btn, primary_pill_btn,
+    refresh_pill_btn, render_notifications_popup, render_radial_nav, render_sync_loading_screen,
+    render_top_toasts, secondary_pill_btn,
 };
 use crate::ui::effects::UiEffects;
 use crate::ui::format::truncate_chars;
@@ -61,7 +62,14 @@ pub fn render(
     let mut messages = Vec::new();
 
     // --- 1. TOP PEBBLE HEADER ---
-    // Brand logo + "Tahu" left | Segmented nav centered | Refresh, Help (?), Settings (gear) right
+    // Brand logo + "Tahu" left | Refresh (1.5s spin), Bell, Help (?), Settings (gear) right
+    let header_rev = effects.header_reveal();
+    let workspace_rev = effects.workspace_reveal();
+    let bottom_rev = effects.bottom_reveal();
+    let radial_rev = effects.radial_reveal();
+    let unread_count = state.unread_notification_count();
+    let refresh_prog = effects.refresh_progress();
+
     egui::TopBottomPanel::top("pebble_top_header")
         .frame(
             Frame::new()
@@ -70,6 +78,10 @@ pub fn render(
                 .inner_margin(Margin::symmetric(16, 10)),
         )
         .show(ctx, |ui| {
+            ui.multiply_opacity(header_rev);
+            if header_rev < 0.99 {
+                ui.add_space((1.0 - header_rev) * 10.0);
+            }
             ui.horizontal(|ui| {
                 if let Some(logo) = &state.logo_texture {
                     let logo_bg = if palette.is_dark {
@@ -115,58 +127,20 @@ pub fn render(
                         messages.push(AppMessage::ToggleHelpModal);
                     }
 
-                    if secondary_pill_btn(ui, palette, "Refresh", true).clicked() {
+                    if bell_icon_btn(ui, palette, state.show_notifications_popup, unread_count)
+                        .clicked()
+                    {
+                        messages.push(AppMessage::ToggleNotificationsPopup);
+                    }
+
+                    if refresh_pill_btn(ui, palette, refresh_prog).clicked() {
                         messages.push(AppMessage::RefreshData);
                     }
                 });
             });
         });
 
-    // --- 2. SUB-HEADER STRIP ---
-    // Feedback notices on left | Update pill + Local Runner on right
-    egui::TopBottomPanel::top("pebble_sub_header")
-        .frame(
-            Frame::new()
-                .fill(palette.bg_subtle)
-                .stroke(Stroke::new(1.0_f32, palette.border))
-                .inner_margin(Margin::symmetric(16, 6)),
-        )
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if let Some((ok, msg, _)) = &state.status_banner {
-                    let color = if *ok { palette.success } else { palette.danger };
-                    ui.label(RichText::new(msg).color(color).strong());
-                } else if let Some(err) = &state.snapshot.error {
-                    ui.label(
-                        RichText::new(format!("DB notice: {}", truncate_chars(err, 58)))
-                            .color(palette.warning),
-                    );
-                    if secondary_pill_btn(ui, palette, "Report Error", true).clicked() {
-                        messages.push(AppMessage::OpenSettingsSection("report".to_string()));
-                    }
-                }
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if is_running {
-                        if danger_pill_btn(ui, palette, "Stop Local Bot", true).clicked() {
-                            messages.push(AppMessage::StopBot);
-                        }
-                    } else if primary_pill_btn(ui, palette, "Start Local Bot", true).clicked() {
-                        messages.push(AppMessage::StartBot);
-                    }
-
-                    if let UpdateState::UpdateAvailable(info) = &state.update_status {
-                        if primary_pill_btn(ui, palette, &format!("Update {}", info.tag), true)
-                            .clicked()
-                        {
-                            messages.push(AppMessage::OpenUrl(info.download_url.clone()));
-                        }
-                    }
-                });
-            });
-        });
-
-    // --- 3. COLLAPSIBLE BOTTOM MUSIC DRAWER ---
+    // --- 2. COLLAPSIBLE BOTTOM MUSIC DRAWER ---
     egui::TopBottomPanel::bottom("music_player_bar")
         .frame(
             Frame::new()
@@ -175,6 +149,10 @@ pub fn render(
                 .inner_margin(Margin::symmetric(14, 6)),
         )
         .show(ctx, |ui| {
+            ui.multiply_opacity(bottom_rev);
+            if bottom_rev < 0.99 {
+                ui.add_space((1.0 - bottom_rev) * 10.0);
+            }
             let active_folder = music
                 .music_dir
                 .as_ref()
@@ -322,9 +300,9 @@ pub fn render(
             // Paint soft drifting background shapes behind the workspace cards
             effects.paint_decorative_shapes(ui, palette);
 
-            // Apply bubbly pop-up slide & opacity fade-in when switching routes
-            let slide = effects.route_slide_offset();
-            let pop_opacity = effects.route_pop_opacity();
+            // Apply bubbly pop-up slide & staged opacity fade-in when switching routes or after startup
+            let slide = effects.route_slide_offset() + (1.0 - workspace_rev) * 32.0;
+            let pop_opacity = effects.route_pop_opacity() * workspace_rev;
             if slide > 0.1 {
                 ui.add_space(slide);
             }
@@ -332,7 +310,7 @@ pub fn render(
                 ui.multiply_opacity(pop_opacity);
                 match state.active_route {
                     Route::Overview => {
-                        views::overview::render(ui, state, runner, palette, &mut messages);
+                        views::overview::render(ui, state, runner, is_running, palette, &mut messages);
                     }
                     Route::Chats => views::chats::render(ui, state, palette, &mut messages),
                     Route::Customize => views::customize::render(ui, state, palette, &mut messages),
@@ -344,7 +322,13 @@ pub fn render(
         });
 
     // --- 4b. LEFT-EDGE SEMI-CIRCLE RADIAL NAVIGATION ---
-    render_radial_nav(ctx, state, palette, &mut messages);
+    render_radial_nav(ctx, state, palette, radial_rev, &mut messages);
+
+    // --- 4c. NOTIFICATION CENTER POPUP & SWIPEABLE TOP TOAST ---
+    render_notifications_popup(ctx, state, palette, &mut messages);
+    if !state.startup_sync_pending {
+        render_top_toasts(ctx, state, palette, &mut messages);
+    }
 
     // --- 5. PER-PAGE HELP POPUP ---
     if state.show_help_modal {

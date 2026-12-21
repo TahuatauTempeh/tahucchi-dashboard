@@ -89,7 +89,8 @@ impl UiEffects {
             self.route_transition = 0.0;
             self.spawn_startup_reveal_bubbles(ctx.screen_rect());
         } else if self.startup_reveal < 1.0 {
-            self.startup_reveal = (self.startup_reveal + dt / 0.62).min(1.0);
+            // 3.6s staged "being built" reveal (within the 3-5s feel)
+            self.startup_reveal = (self.startup_reveal + dt / 3.6).min(1.0);
         }
         self.last_sync_pending = sync_pending;
 
@@ -103,7 +104,8 @@ impl UiEffects {
         }
 
         if self.refresh_pulse > 0.0 {
-            self.refresh_pulse = (self.refresh_pulse - dt / 0.55).max(0.0);
+            // 1.5s refresh spin + top shimmer animation
+            self.refresh_pulse = (self.refresh_pulse - dt / 1.5).max(0.0);
         }
         if self.settings_pulse > 0.0 {
             self.settings_pulse = (self.settings_pulse - dt / 0.35).max(0.0);
@@ -251,16 +253,60 @@ impl UiEffects {
         }
     }
 
+    // returns true while any transition, particle, refresh spin, or pulse is active
+    pub fn is_animating(&self) -> bool {
+        !self.sparks.is_empty()
+            || !self.route_bubbles.is_empty()
+            || self.route_transition < 1.0
+            || self.startup_reveal < 1.0
+            || self.refresh_pulse > 0.0
+            || self.settings_pulse > 0.0
+    }
+
+    // 1.0 right when Refresh is clicked, fading smoothly to 0.0 over 1.5 seconds
+    pub fn refresh_progress(&self) -> f32 {
+        self.refresh_pulse.clamp(0.0, 1.0)
+    }
+
+    // helper to turn a sub-window [start..end] of startup_reveal into a smooth 0..1 ease-out curve
+    fn staged_ease(&self, start: f32, end: f32) -> f32 {
+        if self.startup_reveal >= 1.0 {
+            return 1.0;
+        }
+        let u = ((self.startup_reveal - start) / (end - start)).clamp(0.0, 1.0);
+        1.0 - (1.0 - u).powi(3)
+    }
+
+    // top header slides down smoothly from the top during startup build-in
+    pub fn header_reveal(&self) -> f32 {
+        self.staged_ease(0.06, 0.36)
+    }
+
+    // central workspace cards rise up gently like they're being built
+    pub fn workspace_reveal(&self) -> f32 {
+        self.staged_ease(0.24, 0.74)
+    }
+
+    // bottom music bar glides in from below after the workspace appears
+    pub fn bottom_reveal(&self) -> f32 {
+        self.staged_ease(0.42, 0.82)
+    }
+
+    // left-edge radial trigger slides in last from the left side
+    pub fn radial_reveal(&self) -> f32 {
+        self.staged_ease(0.58, 0.95)
+    }
+
     fn spawn_startup_reveal_bubbles(&mut self, screen: Rect) {
         self.route_bubbles.clear();
         let center = screen.center();
         let w = screen.width().max(480.0);
         let h = screen.height().max(320.0);
-        for i in 0..24 {
+        for i in 0..32 {
             let fi = i as f32;
-            let (x, y, vx, vy) = if i < 12 {
+            let (x, y, vx, vy) = if i < 14 {
                 // Inner ring bursting gently outward from the spinner center
-                let angle = (fi / 12.0) * std::f32::consts::TAU + 0.15;
+                let angle = (fi / 14.0) * std::f32::consts::TAU + 0.15;
                 let (s, c) = angle.sin_cos();
                 let dist = 34.0 + ((i * 19) % 28) as f32;
                 let speed = 52.0 + ((i * 17) % 34) as f32;
@@ -271,16 +317,16 @@ impl UiEffects {
                     s * speed - 44.0,
                 )
             } else {
-                // Rising ambient bubbles spread across the workspace
-                let frac_x = ((i - 12) as f32 + 0.5) / 12.0;
+                // Rising ambient bubbles spread across the workspace as UI builds in
+                let frac_x = ((i - 14) as f32 + 0.5) / 18.0;
                 let x = screen.left() + 56.0 + frac_x * (w - 112.0);
-                let y = screen.bottom() - 36.0 - (((i * 29) % 100) as f32 / 100.0) * (h * 0.58);
+                let y = screen.bottom() - 24.0 - (((i * 29) % 100) as f32 / 100.0) * (h * 0.65);
                 let vx = if i % 2 == 0 { 14.0 } else { -14.0 };
-                let vy = -(38.0 + ((i * 23) % 58) as f32);
+                let vy = -(36.0 + ((i * 23) % 54) as f32);
                 (x, y, vx, vy)
             };
-            let max_age = 0.50 + ((i * 13) % 33) as f32 / 100.0;
-            let radius = 4.0 + ((i * 11) % 86) as f32 / 10.0;
+            let max_age = 0.85 + ((i * 19) % 176) as f32 / 100.0;
+            let radius = 4.0 + ((i * 11) % 92) as f32 / 10.0;
             self.route_bubbles.push(RouteBubble {
                 pos: Pos2::new(x, y),
                 vel: Vec2::new(vx, vy),
@@ -435,10 +481,29 @@ impl UiEffects {
             );
         }
 
-        // Refresh / Settings pulse glow across the very top edge
-        let pulse = self.refresh_pulse.max(self.settings_pulse * 0.65);
-        if pulse > 0.01 {
-            let alpha = (pulse * 180.0) as u8;
+        // Refresh sweeping progress shimmer across the top edge (1.5s duration)
+        if self.refresh_pulse > 0.01 {
+            let progress = 1.0 - self.refresh_pulse;
+            let sweep_x = screen.left() + progress * (screen.width() + 180.0) - 180.0;
+            let alpha = (self.refresh_pulse * 220.0).min(220.0) as u8;
+            let shimmer = Rect::from_min_size(screen.left_top(), Vec2::new(180.0, 3.0))
+                .translate(Vec2::new(sweep_x - screen.left(), 0.0))
+                .intersect(screen);
+            painter.rect_filled(
+                shimmer,
+                0.0,
+                Color32::from_rgba_unmultiplied(
+                    theme.accent.r(),
+                    theme.accent.g(),
+                    theme.accent.b(),
+                    alpha,
+                ),
+            );
+        }
+
+        // Settings pulse glow across the very top edge
+        if self.settings_pulse > 0.01 {
+            let alpha = (self.settings_pulse * 120.0) as u8;
             let clr = Color32::from_rgba_unmultiplied(
                 theme.success.r(),
                 theme.success.g(),
@@ -627,7 +692,18 @@ mod tests {
         let screen =
             eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::Vec2::new(1140.0, 740.0));
         fx.spawn_startup_reveal_bubbles(screen);
-        assert_eq!(fx.route_bubbles.len(), 24);
-        assert!(fx.route_bubbles.iter().all(|b| b.radius >= 4.0 && b.max_age >= 0.50));
+        assert_eq!(fx.route_bubbles.len(), 32);
+        assert!(fx.route_bubbles.iter().all(|b| b.radius >= 4.0 && b.max_age >= 0.85));
+        for p in [0.0_f32, 0.25, 0.5, 0.75, 1.0] {
+            fx.startup_reveal = p;
+            for v in [
+                fx.header_reveal(),
+                fx.workspace_reveal(),
+                fx.bottom_reveal(),
+                fx.radial_reveal(),
+            ] {
+                assert!((0.0..=1.0).contains(&v));
+            }
+        }
     }
 }

@@ -19,7 +19,7 @@ use crate::ui::theme;
 use crate::ui::views::overview::LIVE2D_POKE_SFX;
 use chrono::Local;
 use eframe::egui;
-use state::{AppState, ChatUiEntry, ChatUiRole, UpdateState};
+use state::{AppState, ChatUiEntry, ChatUiRole, NotificationAction, NotificationKind, UpdateState};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -142,6 +142,21 @@ impl TahucchiDashboardApp {
                             self.state.startup_sync_error = Some(err.clone());
                         }
                     }
+                    // push a server/db error notification once per distinct error message
+                    if let Some(ref err) = snap.error {
+                        if self.state.last_db_error_notified.as_deref() != Some(err.as_str()) {
+                            let err_msg = err.clone();
+                            self.state.last_db_error_notified = Some(err_msg.clone());
+                            self.state.push_notification(
+                                NotificationKind::Error,
+                                "Server / DB Problem",
+                                err_msg,
+                                NotificationAction::OpenSettingsSection("report".to_string()),
+                            );
+                        }
+                    } else {
+                        self.state.last_db_error_notified = None;
+                    }
                     // swap in the fresh snapshot
                     self.state.snapshot = snap;
                     // auto-select the first user profile if none is picked yet
@@ -165,6 +180,14 @@ impl TahucchiDashboardApp {
                 }
                 DbEvent::ActionStatus { ok, message } => {
                     // show a short status banner at the top when a db action finishes
+                    if !ok {
+                        self.state.push_notification(
+                            NotificationKind::Warning,
+                            "Server Notice",
+                            message.clone(),
+                            NotificationAction::None,
+                        );
+                    }
                     self.state.set_status(ok, message);
                 }
             }
@@ -172,6 +195,19 @@ impl TahucchiDashboardApp {
 
         // check if the github release check finished
         while let Ok(res) = self.update_rx.try_recv() {
+            if let Ok(ref info) = res {
+                if info.is_newer
+                    && self.state.notified_update_tag.as_deref() != Some(info.tag.as_str())
+                {
+                    self.state.notified_update_tag = Some(info.tag.clone());
+                    self.state.push_notification(
+                        NotificationKind::Update,
+                        format!("Update {} available", info.tag),
+                        "Click to open Settings -> About & Updates",
+                        NotificationAction::OpenSettingsSection("updates".to_string()),
+                    );
+                }
+            }
             self.state.update_status = match res {
                 Ok(info) if info.is_newer => UpdateState::UpdateAvailable(info),
                 Ok(info) => UpdateState::UpToDate(info.tag),
@@ -308,11 +344,18 @@ impl eframe::App for TahucchiDashboardApp {
         // check if the local bot process is still running
         let is_running = self.runner.is_running();
         // true whenever something smooth is animating on screen
+        let has_active_toast = self
+            .state
+            .notifications
+            .iter()
+            .any(|n| !n.toast_dismissed && n.toast_shown_at.elapsed() < Duration::from_secs(7));
         let animating = self.state.radial_nav_open
             || (self.state.radial_anim > 0.005 && self.state.radial_anim < 0.995)
             || self.state.chat_busy
             || self.state.startup_sync_pending
-            || self.state.startup_sync_fade > 0.01;
+            || self.state.startup_sync_fade > 0.01
+            || self.effects.is_animating()
+            || has_active_toast;
         // pick a fast repaint rate for animations, slower when just idling
         if is_running || animating || self.state.active_route == state::Route::Overview {
             ctx.request_repaint_after(Duration::from_millis(33));

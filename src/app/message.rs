@@ -20,8 +20,14 @@ pub enum AppMessage {
     SetChatShowDetails(bool),
     SetChatShowTimestamps(bool),
     SetChatPlaySfx(bool),
-    // Header shortcuts, Help modal, and bottom Music drawer
+    // Header shortcuts, notifications, Help modal, and bottom Music drawer
     OpenSettingsSection(String),
+    ToggleNotificationsPopup,
+    CloseNotificationsPopup,
+    DismissNotification(u64),
+    DismissToast(u64),
+    ClearNotifications,
+    ClickNotification(u64),
     ToggleHelpModal,
     ToggleMusicDrawer,
     MusicTogglePlay,

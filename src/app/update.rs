@@ -4,7 +4,9 @@
 // controls audio/bot runner processes, and spawns background threads for dialogs and chat replies.
 
 use crate::app::message::AppMessage;
-use crate::app::state::{AppState, ChatUiEntry, ChatUiRole, Route, UpdateState};
+use crate::app::state::{
+    AppState, ChatUiEntry, ChatUiRole, NotificationAction, Route, UpdateState,
+};
 use crate::app::DialogResult;
 use crate::services::chat_service::{
     send_chat_request, ChatMessage, ChatReplyResult, ChatRequestConfig,
@@ -50,6 +52,7 @@ pub fn handle_message(
             state.show_help_modal = false;
             state.radial_nav_open = false;
             state.chat_rail_open = false;
+            state.show_notifications_popup = false;
         }
         AppMessage::ToggleRadialNav => {
             state.radial_nav_open = !state.radial_nav_open;
@@ -92,7 +95,49 @@ pub fn handle_message(
             state.settings_expanded.insert(key);
             state.show_help_modal = false;
             state.chat_rail_open = false;
+            state.show_notifications_popup = false;
             effects.trigger_settings_pulse();
+        }
+        AppMessage::ToggleNotificationsPopup => {
+            state.show_notifications_popup = !state.show_notifications_popup;
+            if state.show_notifications_popup {
+                state.show_help_modal = false;
+                for n in &mut state.notifications {
+                    n.read = true;
+                }
+            }
+        }
+        AppMessage::CloseNotificationsPopup => {
+            state.show_notifications_popup = false;
+        }
+        AppMessage::DismissNotification(id) => {
+            state.notifications.retain(|n| n.id != id);
+        }
+        AppMessage::DismissToast(id) => {
+            if let Some(item) = state.notifications.iter_mut().find(|n| n.id == id) {
+                item.toast_dismissed = true;
+                item.toast_drag_x = 0.0;
+            }
+        }
+        AppMessage::ClearNotifications => {
+            state.notifications.clear();
+        }
+        AppMessage::ClickNotification(id) => {
+            let mut action = NotificationAction::None;
+            if let Some(item) = state.notifications.iter_mut().find(|n| n.id == id) {
+                item.read = true;
+                item.toast_dismissed = true;
+                action = item.action.clone();
+            }
+            state.show_notifications_popup = false;
+            if let NotificationAction::OpenSettingsSection(sec) = action {
+                state.active_route = Route::Settings;
+                state.settings_expanded.insert(sec);
+                state.show_help_modal = false;
+                state.radial_nav_open = false;
+                state.chat_rail_open = false;
+                effects.trigger_settings_pulse();
+            }
         }
         AppMessage::ToggleHelpModal => {
             state.show_help_modal = !state.show_help_modal;

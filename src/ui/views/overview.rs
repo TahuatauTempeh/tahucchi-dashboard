@@ -44,6 +44,7 @@ pub fn render(
     ui: &mut Ui,
     state: &mut AppState,
     runner: &BotRunner,
+    is_running: bool,
     theme: &ThemePalette,
     messages: &mut Vec<AppMessage>,
 ) {
@@ -175,7 +176,16 @@ pub fn render(
 
     // --- 4. FLOATING POP-UP MODAL WHEN A DOCK TAB IS OPEN ---
     if let Some(popup) = state.overview_popup {
-        render_overview_popup(ui.ctx(), popup, state, runner, theme, &offended, messages);
+        render_overview_popup(
+            ui.ctx(),
+            popup,
+            state,
+            runner,
+            is_running,
+            theme,
+            &offended,
+            messages,
+        );
     }
 }
 
@@ -644,6 +654,7 @@ fn render_overview_popup(
     popup: OverviewPopup,
     state: &mut AppState,
     runner: &BotRunner,
+    is_running: bool,
     theme: &ThemePalette,
     offended: &[crate::domain::UserProfile],
     messages: &mut Vec<AppMessage>,
@@ -679,6 +690,13 @@ fn render_overview_popup(
                 );
                 if popup == OverviewPopup::LocalConsole {
                     ui.add_space(8.0);
+                    if is_running {
+                        if secondary_pill_btn(ui, theme, "Stop Local Bot", true).clicked() {
+                            messages.push(AppMessage::StopBot);
+                        }
+                    } else if primary_pill_btn(ui, theme, "Start Local Bot", true).clicked() {
+                        messages.push(AppMessage::StartBot);
+                    }
                     ui.checkbox(&mut state.auto_scroll_logs, "Auto-scroll");
                     if secondary_pill_btn(ui, theme, "Clear", true).clicked() {
                         messages.push(AppMessage::ClearLogs);

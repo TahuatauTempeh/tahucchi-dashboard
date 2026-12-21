@@ -161,6 +161,40 @@ pub enum OverviewPopup {
     Worlds,
 }
 
+/* ---------- NOTIFICATION CENTER TYPES ---------- */
+
+// severity/type tag for each notification shown in the bell popup & top toast
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NotificationKind {
+    Info,
+    Warning,
+    Error,
+    Update,
+}
+
+// optional action fired when the user clicks a notification row or toast
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum NotificationAction {
+    None,
+    OpenSettingsSection(String),
+}
+
+// one saved notification entry (also drives its swipeable top toast until dismissed)
+#[derive(Clone, Debug)]
+pub struct NotificationItem {
+    pub id: u64,
+    pub kind: NotificationKind,
+    pub title: String,
+    pub body: String,
+    pub timestamp: String,
+    pub read: bool,
+    pub action: NotificationAction,
+    pub toast_shown_at: Instant,
+    pub toast_dismissed: bool,
+    pub toast_drag_x: f32,
+}
+
 // --- CENTRAL APP STATE (MVU MODEL) ---
 pub struct AppState {
     pub config: AppConfig,
@@ -227,6 +261,13 @@ pub struct AppState {
     pub startup_sync_error: Option<String>,
     pub startup_sync_fade: f32,
     pub sync_fallback_avatar: Option<egui::TextureHandle>,
+
+    // Notification Center & swipeable top toast state
+    pub notifications: Vec<NotificationItem>,
+    pub next_notification_id: u64,
+    pub show_notifications_popup: bool,
+    pub notified_update_tag: Option<String>,
+    pub last_db_error_notified: Option<String>,
 
     // Console, Live2D Hero & Pop-Up Dock state
     pub overview_popup: Option<OverviewPopup>,
@@ -305,6 +346,11 @@ impl AppState {
             startup_sync_error: None,
             startup_sync_fade: if startup_sync_pending { 1.0 } else { 0.0 },
             sync_fallback_avatar: None,
+            notifications: Vec::new(),
+            next_notification_id: 1,
+            show_notifications_popup: false,
+            notified_update_tag: None,
+            last_db_error_notified: None,
             overview_popup: None,
             live2d_textures: Vec::new(),
             live2d_frame_delays_ms: Vec::new(),
@@ -325,6 +371,45 @@ impl AppState {
     // Shows a temporary green/red banner message in the sub-header strip
     pub fn set_status(&mut self, ok: bool, msg: impl Into<String>) {
         self.status_banner = Some((ok, msg.into(), Instant::now()));
+    }
+
+    // push_notification(&mut self, kind, title, body, action)
+    // └── adds a new notification at the front of the list (capped at 40 entries)
+    // └── also triggers its top swipeable toast immediately
+    pub fn push_notification(
+        &mut self,
+        kind: NotificationKind,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        action: NotificationAction,
+    ) {
+        let id = self.next_notification_id;
+        self.next_notification_id = self.next_notification_id.wrapping_add(1).max(1);
+        let timestamp = chrono::Local::now().format("%H:%M").to_string();
+        self.notifications.insert(
+            0,
+            NotificationItem {
+                id,
+                kind,
+                title: title.into(),
+                body: body.into(),
+                timestamp,
+                read: false,
+                action,
+                toast_shown_at: Instant::now(),
+                toast_dismissed: false,
+                toast_drag_x: 0.0,
+            },
+        );
+        if self.notifications.len() > 40 {
+            self.notifications.truncate(40);
+        }
+    }
+
+    // unread_notification_count(&self) -> usize
+    // └── counts how many notifications haven't been read yet for the bell badge
+    pub fn unread_notification_count(&self) -> usize {
+        self.notifications.iter().filter(|n| !n.read).count()
     }
 }
 
@@ -389,5 +474,31 @@ mod tests {
         assert_eq!(local.len(), 2);
         assert_eq!(local[0].role, ChatUiRole::System);
         assert_eq!(local[1].content, "still pending");
+    }
+
+    #[test]
+    fn notification_push_unread_and_clear_work() {
+        let mut st = super::AppState::new(
+            crate::services::config_service::AppConfig::default(),
+            Vec::new(),
+        );
+        assert_eq!(st.unread_notification_count(), 0);
+        st.push_notification(
+            super::NotificationKind::Update,
+            "Update v0.2.0",
+            "Available now",
+            super::NotificationAction::OpenSettingsSection("updates".to_string()),
+        );
+        st.push_notification(
+            super::NotificationKind::Error,
+            "DB Error",
+            "Timeout",
+            super::NotificationAction::None,
+        );
+        assert_eq!(st.notifications.len(), 2);
+        assert_eq!(st.unread_notification_count(), 2);
+        assert_eq!(st.notifications[0].title, "DB Error");
+        st.notifications.clear();
+        assert_eq!(st.unread_notification_count(), 0);
     }
 }
