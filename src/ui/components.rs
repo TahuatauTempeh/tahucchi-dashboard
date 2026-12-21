@@ -749,30 +749,42 @@ pub fn render_sync_loading_screen(
             );
             painter.rect_filled(rect, CornerRadius::ZERO, bg);
 
-            // 1. Pixelated moving circle ring (16 square pixel blocks in a rotating comet wave)
-            let count = 16usize;
-            let ring_r = 52.0_f32;
-            let head = (t * 14.0) % (count as f32);
+            // 1. Wavy "Tahu" app title above the circular text (waves up and down every 3.2s)
             let ring_base = if has_err { theme.danger } else { theme.accent };
-            for i in 0..count {
-                let angle = (i as f32 / count as f32) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-                let bx = center.x + angle.cos() * ring_r;
-                let by = center.y + angle.sin() * ring_r;
-                let dist = (head - i as f32).rem_euclid(count as f32);
-                let brightness = if dist < 6.0 {
-                    1.0 - dist / 6.0
+            let title_chars = ['T', 'a', 'h', 'u'];
+            let title_font = FontId::proportional(26.0);
+            let title_fg = theme.text_primary.gamma_multiply(fade);
+            let title_shadow = theme.accent.gamma_multiply(0.35 * fade);
+            let title_galleys: Vec<_> = title_chars
+                .iter()
+                .map(|ch| painter.layout_no_wrap(ch.to_string(), title_font.clone(), title_fg))
+                .collect();
+            let shadow_galleys: Vec<_> = title_chars
+                .iter()
+                .map(|ch| painter.layout_no_wrap(ch.to_string(), title_font.clone(), title_shadow))
+                .collect();
+            let letter_gap = 4.0_f32;
+            let total_w: f32 = title_galleys.iter().map(|g| g.size().x).sum::<f32>()
+                + letter_gap * ((title_chars.len() - 1) as f32);
+            let mut cursor_x = center.x - total_w * 0.5;
+            let base_y = center.y - 122.0_f32;
+            let wave_cycle = t % 3.2_f32;
+            for (i, (g, sg)) in title_galleys
+                .into_iter()
+                .zip(shadow_galleys.into_iter())
+                .enumerate()
+            {
+                let gw = g.size().x;
+                let local = wave_cycle - (i as f32) * 0.14_f32;
+                let wave_y = if (0.0..=0.55).contains(&local) {
+                    -((local / 0.55_f32) * std::f32::consts::PI).sin() * 10.0_f32
                 } else {
-                    0.16
+                    0.0_f32
                 };
-                let sq_size = if dist < 2.0 { 9.0_f32 } else { 7.0_f32 };
-                let col = Color32::from_rgba_unmultiplied(
-                    ring_base.r(),
-                    ring_base.g(),
-                    ring_base.b(),
-                    (brightness * fade * 255.0).clamp(0.0, 255.0) as u8,
-                );
-                let sq = Rect::from_center_size(Pos2::new(bx, by), Vec2::splat(sq_size));
-                painter.rect_filled(sq, CornerRadius::ZERO, col);
+                let pos = Pos2::new(cursor_x, base_y + wave_y);
+                painter.galley(Pos2::new(pos.x + 2.0, pos.y + 2.0), sg, title_shadow);
+                painter.galley(pos, g, title_fg);
+                cursor_x += gw + letter_gap;
             }
 
             // 2. Spinning pixelated Tahucchi avatar rotating along the Y axis (3D coin-flip effect)
@@ -842,7 +854,7 @@ pub fn render_sync_loading_screen(
             }
             .gamma_multiply(fade);
             let ring_text: Vec<char> = "please wait a moment...   ".chars().collect();
-            let text_r = 80.0_f32;
+            let text_r = 72.0_f32;
             let base_angle = t * 0.75_f32;
             let n_chars = ring_text.len() as f32;
             for (idx, ch) in ring_text.iter().enumerate() {
