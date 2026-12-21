@@ -751,7 +751,7 @@ pub fn render_sync_loading_screen(
 
             // 1. Pixelated moving circle ring (16 square pixel blocks in a rotating comet wave)
             let count = 16usize;
-            let ring_r = 56.0_f32;
+            let ring_r = 52.0_f32;
             let head = (t * 14.0) % (count as f32);
             let ring_base = if has_err { theme.danger } else { theme.accent };
             for i in 0..count {
@@ -775,21 +775,23 @@ pub fn render_sync_loading_screen(
                 painter.rect_filled(sq, CornerRadius::ZERO, col);
             }
 
-            // 2. Spinning pixelated Tahucchi avatar in the center
-            let half = 27.0_f32;
-            let ang = t * 1.9_f32;
-            let (s, c) = ang.sin_cos();
-            let rot = |dx: f32, dy: f32| -> Pos2 {
-                Pos2::new(center.x + dx * c - dy * s, center.y + dx * s + dy * c)
-            };
+            // 2. Spinning pixelated Tahucchi avatar rotating along the Y axis (3D coin-flip effect)
+            let half = 26.0_f32;
+            let angle_y = t * 2.4_f32;
+            let (sin_y, cos_y) = angle_y.sin_cos();
+            let width_scale = cos_y.abs().max(0.06);
+            let hx = half * width_scale;
+            let persp = sin_y * 4.5_f32;
 
-            // Subtle pixel frame backing behind the spinning avatar
+            // Subtle pixel frame backing flipping seamlessly with the avatar
             let frame_half = half + 4.0;
+            let frame_hx = frame_half * width_scale;
+            let frame_persp = sin_y * 5.0_f32;
             let frame_pts = vec![
-                rot(-frame_half, -frame_half),
-                rot(frame_half, -frame_half),
-                rot(frame_half, frame_half),
-                rot(-frame_half, frame_half),
+                Pos2::new(center.x - frame_hx, center.y - frame_half - frame_persp),
+                Pos2::new(center.x + frame_hx, center.y - frame_half + frame_persp),
+                Pos2::new(center.x + frame_hx, center.y + frame_half - frame_persp),
+                Pos2::new(center.x - frame_hx, center.y + frame_half + frame_persp),
             ];
             painter.add(egui::Shape::convex_polygon(
                 frame_pts,
@@ -803,26 +805,28 @@ pub fn render_sync_loading_screen(
                 .or(state.sync_fallback_avatar.as_ref())
             {
                 let tint = Color32::from_white_alpha((fade * 255.0) as u8);
+                let u_left = if cos_y >= 0.0 { 0.0_f32 } else { 1.0_f32 };
+                let u_right = 1.0_f32 - u_left;
                 let mut mesh = egui::Mesh::with_texture(tex.id());
                 mesh.vertices = vec![
                     egui::epaint::Vertex {
-                        pos: rot(-half, -half),
-                        uv: Pos2::new(0.0, 0.0),
+                        pos: Pos2::new(center.x - hx, center.y - half - persp),
+                        uv: Pos2::new(u_left, 0.0),
                         color: tint,
                     },
                     egui::epaint::Vertex {
-                        pos: rot(half, -half),
-                        uv: Pos2::new(1.0, 0.0),
+                        pos: Pos2::new(center.x + hx, center.y - half + persp),
+                        uv: Pos2::new(u_right, 0.0),
                         color: tint,
                     },
                     egui::epaint::Vertex {
-                        pos: rot(half, half),
-                        uv: Pos2::new(1.0, 1.0),
+                        pos: Pos2::new(center.x + hx, center.y + half - persp),
+                        uv: Pos2::new(u_right, 1.0),
                         color: tint,
                     },
                     egui::epaint::Vertex {
-                        pos: rot(-half, half),
-                        uv: Pos2::new(0.0, 1.0),
+                        pos: Pos2::new(center.x - hx, center.y + half + persp),
+                        uv: Pos2::new(u_left, 1.0),
                         color: tint,
                     },
                 ];
@@ -830,35 +834,58 @@ pub fn render_sync_loading_screen(
                 painter.add(egui::Shape::mesh(mesh));
             }
 
-            // 3. Minimal caption below the spinner
-            let dots = match ((t * 2.5) as usize) % 4 {
-                0 => "",
-                1 => ".",
-                2 => "..",
-                _ => "...",
-            };
-            let caption = if let Some(ref _err) = state.startup_sync_error {
-                "Waiting for Wispbyte server...".to_string()
-            } else {
-                format!("Syncing with Wispbyte{dots}")
-            };
+            // 3. 2D circular rotating "please wait a moment..." text orbiting the center
             let fg = if has_err {
                 theme.danger
             } else {
                 theme.text_primary
             }
             .gamma_multiply(fade);
-            let galley = painter.layout_no_wrap(caption, FontId::proportional(13.0), fg);
-            painter.galley(
-                Pos2::new(center.x - galley.size().x * 0.5, center.y + 84.0),
-                galley,
-                fg,
-            );
+            let ring_text: Vec<char> = "please wait a moment...   ".chars().collect();
+            let text_r = 80.0_f32;
+            let base_angle = t * 0.75_f32;
+            let n_chars = ring_text.len() as f32;
+            for (idx, ch) in ring_text.iter().enumerate() {
+                if *ch == ' ' {
+                    continue;
+                }
+                let a = base_angle
+                    + (idx as f32 / n_chars) * std::f32::consts::TAU
+                    - std::f32::consts::FRAC_PI_2;
+                let cx = center.x + a.cos() * text_r;
+                let cy = center.y + a.sin() * text_r;
+                let theta = a + std::f32::consts::FRAC_PI_2;
+                let galley =
+                    painter.layout_no_wrap(ch.to_string(), FontId::proportional(12.0), fg);
+                let gw = galley.size().x;
+                let gh = galley.size().y;
+                let (st, ct) = theta.sin_cos();
+                let pos = Pos2::new(
+                    cx - (gw * 0.5 * ct - gh * 0.5 * st),
+                    cy - (gw * 0.5 * st + gh * 0.5 * ct),
+                );
+                let ts = egui::epaint::TextShape::new(pos, galley, fg).with_angle(theta);
+                painter.add(egui::Shape::Text(ts));
+            }
+
+            // Optional error hint below the circular text ring
+            if has_err {
+                let err_galley = painter.layout_no_wrap(
+                    "Waiting for Wispbyte server...".to_string(),
+                    FontId::proportional(12.0),
+                    fg,
+                );
+                painter.galley(
+                    Pos2::new(center.x - err_galley.size().x * 0.5, center.y + 114.0),
+                    err_galley,
+                    fg,
+                );
+            }
 
             // 4. Fallback Retry / Continue Offline controls if error or slow connection
             if show_actions && state.startup_sync_pending {
                 let btn_rect = Rect::from_center_size(
-                    Pos2::new(center.x, center.y + 126.0),
+                    Pos2::new(center.x, center.y + 146.0),
                     Vec2::new(260.0, 34.0),
                 );
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(btn_rect), |ui| {
