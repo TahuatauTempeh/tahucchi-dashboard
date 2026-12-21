@@ -679,16 +679,17 @@ pub fn render_sync_loading_screen(
     theme: &ThemePalette,
     messages: &mut Vec<AppMessage>,
 ) {
+    let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.05);
     let target = if state.startup_sync_pending {
         1.0_f32
     } else {
         0.0_f32
     };
     if state.startup_sync_fade < target {
-        state.startup_sync_fade = (state.startup_sync_fade + 0.14).min(1.0);
+        state.startup_sync_fade = (state.startup_sync_fade + dt / 0.18).min(1.0);
     } else if state.startup_sync_fade > target {
-        state.startup_sync_fade = (state.startup_sync_fade - 0.14).max(0.0);
-        if state.startup_sync_fade < 0.01 {
+        state.startup_sync_fade = (state.startup_sync_fade - dt / 0.52).max(0.0);
+        if state.startup_sync_fade < 0.008 {
             state.startup_sync_fade = 0.0;
         }
     }
@@ -696,6 +697,12 @@ pub fn render_sync_loading_screen(
     if fade <= 0.005 {
         return;
     }
+    let ease_fade = fade * fade;
+    let exit_p = if state.startup_sync_pending {
+        0.0_f32
+    } else {
+        (1.0 - fade).clamp(0.0, 1.0)
+    };
 
     // Prefer Tahucchi's pixelated Discord avatar; fall back to a crisp 24×24 crop of the Live2D GIF.
     crate::ui::views::chats::ensure_pixelated_bot_avatar(ctx, state);
@@ -737,15 +744,20 @@ pub fn render_sync_loading_screen(
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
-            let (rect, _resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            let sense = if state.startup_sync_pending {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let (rect, _resp) = ui.allocate_exact_size(screen.size(), sense);
             let painter = ui.painter();
 
-            // Solid themed backdrop fading out once synced
+            // Solid themed backdrop fading out smoothly once leaving the loading screen
             let bg = Color32::from_rgba_unmultiplied(
                 theme.bg_app.r(),
                 theme.bg_app.g(),
                 theme.bg_app.b(),
-                (fade * 255.0) as u8,
+                (ease_fade * 255.0) as u8,
             );
             painter.rect_filled(rect, CornerRadius::ZERO, bg);
 
@@ -753,8 +765,8 @@ pub fn render_sync_loading_screen(
             let ring_base = if has_err { theme.danger } else { theme.accent };
             let title_chars = ['T', 'a', 'h', 'u'];
             let title_font = FontId::proportional(26.0);
-            let title_fg = theme.text_primary.gamma_multiply(fade);
-            let title_shadow = theme.accent.gamma_multiply(0.35 * fade);
+            let title_fg = theme.text_primary.gamma_multiply(ease_fade);
+            let title_shadow = theme.accent.gamma_multiply(0.35 * ease_fade);
             let title_galleys: Vec<_> = title_chars
                 .iter()
                 .map(|ch| painter.layout_no_wrap(ch.to_string(), title_font.clone(), title_fg))
@@ -767,7 +779,7 @@ pub fn render_sync_loading_screen(
             let total_w: f32 = title_galleys.iter().map(|g| g.size().x).sum::<f32>()
                 + letter_gap * ((title_chars.len() - 1) as f32);
             let mut cursor_x = center.x - total_w * 0.5;
-            let base_y = center.y - 122.0_f32;
+            let base_y = center.y - 122.0_f32 - exit_p * 26.0_f32;
             let wave_cycle = t % 3.2_f32;
             for (i, (g, sg)) in title_galleys
                 .into_iter()
@@ -788,7 +800,7 @@ pub fn render_sync_loading_screen(
             }
 
             // 2. Spinning pixelated Tahucchi avatar rotating along the Y axis (3D coin-flip effect)
-            let half = 26.0_f32;
+            let half = 26.0_f32 * (1.0 + exit_p * 0.24);
             let angle_y = t * 2.4_f32;
             let (sin_y, cos_y) = angle_y.sin_cos();
             let width_scale = cos_y.abs().max(0.06);
@@ -807,8 +819,8 @@ pub fn render_sync_loading_screen(
             ];
             painter.add(egui::Shape::convex_polygon(
                 frame_pts,
-                theme.bg_card.gamma_multiply(fade),
-                Stroke::new(2.0_f32, ring_base.gamma_multiply(fade)),
+                theme.bg_card.gamma_multiply(ease_fade),
+                Stroke::new(2.0_f32, ring_base.gamma_multiply(ease_fade)),
             ));
 
             if let Some(tex) = state
@@ -816,7 +828,7 @@ pub fn render_sync_loading_screen(
                 .as_ref()
                 .or(state.sync_fallback_avatar.as_ref())
             {
-                let tint = Color32::from_white_alpha((fade * 255.0) as u8);
+                let tint = Color32::from_white_alpha((ease_fade * 255.0) as u8);
                 let u_left = if cos_y >= 0.0 { 0.0_f32 } else { 1.0_f32 };
                 let u_right = 1.0_f32 - u_left;
                 let mut mesh = egui::Mesh::with_texture(tex.id());
@@ -852,9 +864,9 @@ pub fn render_sync_loading_screen(
             } else {
                 theme.text_primary
             }
-            .gamma_multiply(fade);
+            .gamma_multiply(ease_fade);
             let ring_text: Vec<char> = "please wait a moment...   ".chars().collect();
-            let text_r = 72.0_f32;
+            let text_r = 72.0_f32 + exit_p * 34.0_f32;
             let base_angle = t * 0.75_f32;
             let n_chars = ring_text.len() as f32;
             for (idx, ch) in ring_text.iter().enumerate() {

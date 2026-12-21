@@ -25,12 +25,14 @@ struct RouteBubble {
 }
 
 // --- UI EFFECTS ENGINE ---
-// Handles click sparks, bubbly tab-switch pop/fade animations, refresh pulses, and dropdown pulses
+// Handles click sparks, bubbly tab-switch & startup-reveal pop/fade animations, refresh pulses, and dropdown pulses
 pub struct UiEffects {
     sparks: Vec<Spark>,
     route_bubbles: Vec<RouteBubble>,
     last_route: Route,
     route_transition: f32,
+    last_sync_pending: bool,
+    startup_reveal: f32,
     refresh_pulse: f32,
     settings_pulse: f32,
 }
@@ -42,6 +44,8 @@ impl UiEffects {
             route_bubbles: Vec::new(),
             last_route: initial_route,
             route_transition: 1.0,
+            last_sync_pending: false,
+            startup_reveal: 1.0,
             refresh_pulse: 0.0,
             settings_pulse: 0.0,
         }
@@ -58,7 +62,7 @@ impl UiEffects {
     }
 
     // Advances all active particles & animations each frame and spawns click sparks
-    pub fn update(&mut self, ctx: &egui::Context, current_route: Route) {
+    pub fn update(&mut self, ctx: &egui::Context, current_route: Route, sync_pending: bool) {
         let dt = ctx.input(|i| i.unstable_dt).clamp(0.001, 0.05);
 
         // Spawn sparks wherever the user clicks
@@ -72,6 +76,17 @@ impl UiEffects {
         if let Some(pos) = click_pos {
             self.spawn_click_sparks(pos);
         }
+
+        // Trigger a bubbly reveal whenever leaving the startup sync loading screen
+        // (both when Wispbyte connects and when clicking Continue Offline)
+        if self.last_sync_pending && !sync_pending {
+            self.startup_reveal = 0.0;
+            self.route_transition = 0.0;
+            self.spawn_startup_reveal_bubbles(ctx.screen_rect());
+        } else if self.startup_reveal < 1.0 {
+            self.startup_reveal = (self.startup_reveal + dt / 0.62).min(1.0);
+        }
+        self.last_sync_pending = sync_pending;
 
         // Restart the bubbly pop-up transition when switching pages
         if current_route != self.last_route {
@@ -109,6 +124,7 @@ impl UiEffects {
         if !self.sparks.is_empty()
             || !self.route_bubbles.is_empty()
             || self.route_transition < 1.0
+            || self.startup_reveal < 1.0
             || self.refresh_pulse > 0.0
             || self.settings_pulse > 0.0
         {
@@ -230,6 +246,47 @@ impl UiEffects {
         }
     }
 
+    fn spawn_startup_reveal_bubbles(&mut self, screen: Rect) {
+        self.route_bubbles.clear();
+        let center = screen.center();
+        let w = screen.width().max(480.0);
+        let h = screen.height().max(320.0);
+        for i in 0..24 {
+            let fi = i as f32;
+            let (x, y, vx, vy) = if i < 12 {
+                // Inner ring bursting gently outward from the spinner center
+                let angle = (fi / 12.0) * std::f32::consts::TAU + 0.15;
+                let (s, c) = angle.sin_cos();
+                let dist = 34.0 + ((i * 19) % 28) as f32;
+                let speed = 52.0 + ((i * 17) % 34) as f32;
+                (
+                    center.x + c * dist,
+                    center.y + s * dist,
+                    c * speed,
+                    s * speed - 44.0,
+                )
+            } else {
+                // Rising ambient bubbles spread across the workspace
+                let frac_x = ((i - 12) as f32 + 0.5) / 12.0;
+                let x = screen.left() + 56.0 + frac_x * (w - 112.0);
+                let y = screen.bottom() - 36.0 - (((i * 29) % 100) as f32 / 100.0) * (h * 0.58);
+                let vx = if i % 2 == 0 { 14.0 } else { -14.0 };
+                let vy = -(38.0 + ((i * 23) % 58) as f32);
+                (x, y, vx, vy)
+            };
+            let max_age = 0.50 + ((i * 13) % 33) as f32 / 100.0;
+            let radius = 4.0 + ((i * 11) % 86) as f32 / 10.0;
+            self.route_bubbles.push(RouteBubble {
+                pos: Pos2::new(x, y),
+                vel: Vec2::new(vx, vy),
+                age: 0.0,
+                max_age,
+                radius,
+                use_accent: i % 2 == 0,
+            });
+        }
+    }
+
     fn spawn_route_bubbles(&mut self, screen: Rect) {
         self.route_bubbles.clear();
         let w = screen.width().max(400.0);
@@ -276,6 +333,34 @@ impl UiEffects {
             egui::Id::new("tahucchi_ui_effects_layer"),
         ));
         let screen = ctx.screen_rect();
+
+        // Double expanding concentric bubble-pop rings from center when leaving the loading screen
+        if self.startup_reveal < 1.0 {
+            let center = screen.center();
+            let max_r = screen.width().max(screen.height()) * 0.56;
+            for delay in [0.0_f32, 0.14_f32] {
+                let p = ((self.startup_reveal - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+                if p <= 0.0 || p >= 1.0 {
+                    continue;
+                }
+                let ease_p = 1.0 - (1.0 - p).powi(3);
+                let r = 36.0 + ease_p * max_r;
+                let ring_alpha = ((1.0 - p).powi(2) * if delay == 0.0 { 115.0 } else { 78.0 }) as u8;
+                let base = if delay == 0.0 {
+                    theme.accent
+                } else {
+                    theme.warning
+                };
+                painter.circle_stroke(
+                    center,
+                    r,
+                    Stroke::new(
+                        if delay == 0.0 { 3.0_f32 } else { 2.0_f32 },
+                        Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), ring_alpha),
+                    ),
+                );
+            }
+        }
 
         // Tab-switch top accent sweep line + expanding radial hub ripple
         if self.route_transition < 1.0 {
@@ -528,5 +613,16 @@ mod tests {
         fx.route_transition = 1.0;
         assert_eq!(fx.route_pop_opacity(), 1.0);
         assert_eq!(fx.route_slide_offset(), 0.0);
+    }
+
+    #[test]
+    fn startup_reveal_spawns_bubbles_and_bounds_progress() {
+        let mut fx = UiEffects::new(Route::Overview);
+        assert_eq!(fx.startup_reveal, 1.0);
+        let screen =
+            eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::Vec2::new(1140.0, 740.0));
+        fx.spawn_startup_reveal_bubbles(screen);
+        assert_eq!(fx.route_bubbles.len(), 24);
+        assert!(fx.route_bubbles.iter().all(|b| b.radius >= 4.0 && b.max_age >= 0.50));
     }
 }

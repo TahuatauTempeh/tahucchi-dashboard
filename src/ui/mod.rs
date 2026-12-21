@@ -35,7 +35,7 @@ pub fn render(
 ) -> Vec<AppMessage> {
     let palette = by_name(&state.config.theme);
     palette.apply_visuals(ctx);
-    effects.update(ctx, state.active_route);
+    effects.update(ctx, state.active_route, state.startup_sync_pending);
 
     // Lazily upload the embedded Tahu logo texture once
     if state.logo_texture.is_none() {
