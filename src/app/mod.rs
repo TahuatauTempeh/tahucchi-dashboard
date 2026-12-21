@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Main eframe application shell.
+// Owns all background workers/channels, polls their results each frame, renders the UI,
+// and forwards emitted AppMessage events to app::update::handle_message.
+
 pub mod message;
 pub mod state;
 pub mod update;
@@ -43,21 +48,24 @@ pub struct TahucchiDashboardApp {
 }
 
 impl TahucchiDashboardApp {
+    // Runs once on startup to load config, fonts, theme, DB worker, updater check, and audio players
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = AppConfig::load();
         ui::fonts::install_fonts(&cc.egui_ctx);
         theme::by_name(&config.theme).apply_visuals(&cc.egui_ctx);
 
+        // Read .env from the configured bot folder and start the background DB thread
         let env_lines = load_env_file(&config.env_path()).unwrap_or_default();
         let db_url = find_env_value(&env_lines, "DATABASE_URL");
         let discord_token = find_env_value(&env_lines, "DISCORD_TOKEN");
         let sqlite_path = config.sqlite_path();
         let db = DbWorker::spawn(db_url, sqlite_path, discord_token, config.fetch_discord_meta);
 
-        // Kick off a background release check when the app opens
+        // Channels let background threads send results back without blocking the GUI thread
         let (update_tx, update_rx) = mpsc::channel();
         let (dialog_tx, dialog_rx) = mpsc::channel();
         let (chat_tx, chat_rx) = mpsc::channel();
+        // Kick off a background release check when the app opens
         let startup_tx = update_tx.clone();
         thread::spawn(move || {
             let _ = startup_tx.send(check_latest_release());
@@ -92,13 +100,16 @@ impl TahucchiDashboardApp {
     fn poll_background(&mut self) {
         self.music.poll();
 
+        // Keep DB snapshots, chat replies, pickers, updater, and music playback flowing
         for evt in self.db.poll_events() {
             match evt {
                 DbEvent::Snapshot(snap) => {
+                    // Drop any local pending chat bubbles that just came back from Supabase/SQLite
                     state::prune_synced_chat_entries(
                         &mut self.state.chat_local_entries,
                         &snap.messages,
                     );
+                    // Unlock the startup loading screen once the first healthy DB snapshot arrives
                     if self.state.startup_sync_pending {
                         if snap.connected && snap.error.is_none() {
                             self.state.startup_sync_pending = false;
@@ -131,6 +142,7 @@ impl TahucchiDashboardApp {
             }
         }
 
+        // Pick up completed GitHub Releases check results
         while let Ok(res) = self.update_rx.try_recv() {
             self.state.update_status = match res {
                 Ok(info) if info.is_newer => UpdateState::UpdateAvailable(info),
@@ -139,6 +151,7 @@ impl TahucchiDashboardApp {
             };
         }
 
+        // Pick up results from async native OS file/folder picker dialogs
         while let Ok(res) = self.dialog_rx.try_recv() {
             self.state.dialog_busy = false;
             match res {
@@ -174,6 +187,7 @@ impl TahucchiDashboardApp {
             }
         }
 
+        // Pick up completed AI chat replies from the background HTTP thread
         while let Ok(res) = self.chat_rx.try_recv() {
             self.state.chat_busy = false;
             let now_hhmm = Local::now().format("%H:%M").to_string();
@@ -224,12 +238,14 @@ impl TahucchiDashboardApp {
             }
         }
 
+        // Clear temporary status banners after 6 seconds
         if let Some((_, _, at)) = &self.state.status_banner {
             if at.elapsed() > Duration::from_secs(6) {
                 self.state.status_banner = None;
             }
         }
 
+        // Schedule periodic background DB refreshes using the configured interval
         let interval = self.state.config.refresh_interval_secs;
         if interval > 0 && self.state.last_refresh.elapsed() >= Duration::from_secs(interval) {
             self.state.last_refresh = Instant::now();
@@ -257,6 +273,7 @@ impl eframe::App for TahucchiDashboardApp {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
 
+        // Render the entire UI frame and collect user actions as AppMessages
         let messages = ui::render(
             ctx,
             &mut self.state,
@@ -265,6 +282,7 @@ impl eframe::App for TahucchiDashboardApp {
             &mut self.effects,
             is_running,
         );
+        // Apply every emitted message in order through the MVU update handler
         for msg in messages {
             update::handle_message(
                 &mut self.state,

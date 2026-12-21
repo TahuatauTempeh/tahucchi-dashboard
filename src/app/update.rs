@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// MVU update handler for all AppMessage actions.
+// Updates AppState, saves config/.env changes, sends commands to DbWorker,
+// controls audio/bot runner processes, and spawns background threads for dialogs and chat replies.
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, ChatUiEntry, ChatUiRole, Route, UpdateState};
 use crate::app::DialogResult;
@@ -515,6 +520,7 @@ pub fn split_traits(raw: &str) -> Vec<String> {
         .collect()
 }
 
+// Handles direct chat input: runs local slash commands immediately or spawns a background LLM request
 fn handle_send_chat(
     state: &mut AppState,
     db: &DbWorker,

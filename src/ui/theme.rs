@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// Color theme definitions (12 palettes including default Tahu Cream and Minecraft).
+// Applies palette colors, rounded styles, and non-selectable UI labels to egui's Visuals.
+
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, Stroke};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

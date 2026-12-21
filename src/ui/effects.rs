@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Visual juice & effects engine for the dashboard.
+// Handles click spark particles, drifting background shapes, bubbly tab-switch & startup-reveal
+// transitions (rising bubbles + expanding pop rings), top refresh pulses, and the custom pixel cursor.
+
 use crate::app::state::Route;
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{self, Color32, LayerId, Order, Pos2, Rect, Stroke, Vec2};

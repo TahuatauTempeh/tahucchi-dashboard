@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// Customize tab with a left sidebar switching between Live Mood cards (with pixel illustrations),
+// AI & Models (BRAIN_MODE and Groq/OpenRouter presets), and Voice & Minecraft toggles.
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, CustomizeSection};
 use crate::services::config_service::find_env_value;

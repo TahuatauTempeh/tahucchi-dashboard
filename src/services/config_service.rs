@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// App configuration (config.json) and bot .env file manager.
+// Stores dashboard preferences in per-user app data, provides serde default helpers,
+// and parses/edits .env lines while masking secret keys in the UI.
+
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};

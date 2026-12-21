@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// Channel chat history viewer embedded inside the Servers tab.
+// Groups messages by channel, resolves friendly Discord names, and supports live text search.
+
 use crate::app::message::AppMessage;
 use crate::app::state::AppState;
 use crate::domain::ChatRow;

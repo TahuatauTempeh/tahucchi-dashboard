@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Direct social-style Chats view for talking to Tahucchi from inside the dashboard.
+// Renders left-aligned bot bubbles (pixelated Discord avatar), right-aligned user bubbles,
+// a pixelated cloud sync icon, a centered Details popup modal, and the bottom prompt composer.
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, ChatUiRole};
 use crate::services::config_service::find_env_value;

@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// Token usage analytics tab with daily quota progress bar, interactive time-bucket bar chart
+// (24h, 7d, 14d, 30d, or custom days), HTTP 429 rate-limit markers, and per-model breakdown.
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, UsageRange};
 use crate::domain::{ModelUsage, UsagePoint};

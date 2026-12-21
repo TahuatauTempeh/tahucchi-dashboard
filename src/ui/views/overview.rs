@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Overview tab featuring the animated 100×50 pixel-art Live2D Tahucchi hero stage
+// (poke SFX, annoyed click-streak reactions, Japanese kuudere voice lines), scrollable KPI cards,
+// the dancing companion mascot widget, and bottom pop-up docks (Cloud Logs, Console, Grudges, MC Worlds).
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, OverviewPopup};
 use crate::domain::LogLevel;

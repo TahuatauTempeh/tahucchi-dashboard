@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Direct LLM chat backend for the Chats tab.
+// Sends HTTPS requests to Groq/OpenRouter (cloud mode) or HTTP to local Ollama (local mode)
+// using raw TcpStream + native-tls so no heavy HTTP crate is needed.
+
 use crate::services::discord_api::decode_chunked;
 use native_tls::TlsConnector;
 use serde_json::{json, Value};

@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Shared tactile Pebble UI components.
+// Provides animated pill buttons, badges, KPI cards, the left-edge semi-circle radial nav menu,
+// icon buttons (gear/help), and the Wispbyte startup sync loading screen.
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, Route};
 use crate::ui::theme::ThemePalette;

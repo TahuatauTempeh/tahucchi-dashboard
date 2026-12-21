@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Local bot.py process runner and live log ring buffer.
+// Starts/stops the Python bot from the configured bot folder and captures stdout/stderr lines
+// on background threads so the Overview Local Console streams logs smoothly.
+
 use crate::domain::{LogLevel, LogLine};
 use chrono::Local;
 use std::collections::VecDeque;

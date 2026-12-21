@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Settings tab organized into collapsible dropdown sections: Appearance & 12 Themes,
+// Audio & Volume mixer, Chats & AI Backend, Dancing Mascot Widget, Bot Folder & Refresh,
+// Secrets (.env editor), About & Updates, and GitHub Bug Reporter.
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, Route, UpdateState};
 use crate::services::config_service::EnvLine;

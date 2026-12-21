@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Database Repository Pattern layer (Supabase PostgreSQL + local SQLite fallback).
+// Runs all DB queries, atomic SaveChatTurn writes with reconnect-and-retry,
+// and Discord metadata enrichment on a dedicated background worker thread (DbWorker).
+
 use crate::domain::{
     ChatRow, DbSnapshot, DiscordGuild, DiscordUserMeta, McWorld, ModelUsage, UsagePoint,
     UserProfile,

@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// GitHub Releases update checker and pre-filled Issue bug reporter.
+// Compares APP_VERSION against the latest GitHub release tag and opens URLs in the OS browser.
+
 use crate::services::discord_api::decode_chunked;
 use native_tls::TlsConnector;
 use serde_json::Value;

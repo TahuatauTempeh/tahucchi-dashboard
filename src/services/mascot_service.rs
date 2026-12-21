@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Companion dancing mascot loader and pixel-art image processor.
+// Decodes GIF87a/89a animations in pure Rust (plus static PNGs) and applies optional
+// corner chroma-key background removal, outline-only extraction, and nearest-neighbor pixelation.
+
 use image::ImageFormat;
 use std::fs;
 use std::path::Path;

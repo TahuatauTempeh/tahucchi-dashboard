@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// Central MVU state (AppState) and navigation enums for the entire dashboard.
+// Holds cached DB snapshots, UI toggles, animation timers, texture handles, and chat entries.
+
 use crate::domain::{ChatRow, DbSnapshot};
 use crate::services::config_service::{find_env_value, AppConfig, EnvLine};
 use crate::services::github_service::ReleaseInfo;
@@ -34,6 +38,7 @@ impl Route {
         "Usage",
     ];
 
+    // Returns the short display name used in headers and tooltips
     pub fn label(self) -> &'static str {
         match self {
             Route::Overview => "Overview",
@@ -45,10 +50,12 @@ impl Route {
         }
     }
 
+    // Converts a radial nav index (0..5) back into a Route enum
     pub fn from_index(idx: usize) -> Self {
         Self::ALL.get(idx).copied().unwrap_or(Route::Overview)
     }
 
+    // Parses a saved default tab name from config.json (accepts older aliases too)
     pub fn from_name(name: &str) -> Self {
         match name.trim() {
             "Chats" | "Chat" | "Terminal" => Route::Chats,
@@ -59,6 +66,7 @@ impl Route {
         }
     }
 
+    // Maps a main route to its radial menu slot (Settings returns None)
     pub fn nav_index(self) -> Option<usize> {
         match self {
             Route::Overview => Some(0),
@@ -71,6 +79,7 @@ impl Route {
     }
 }
 
+// Sender role for a single bubble rendered in the Chats tab
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ChatUiRole {
     User,
@@ -78,6 +87,7 @@ pub enum ChatUiRole {
     System,
 }
 
+// Local session chat message (kept until the matching DB row arrives from Supabase/SQLite)
 #[derive(Clone, Debug)]
 pub struct ChatUiEntry {
     pub role: ChatUiRole,
@@ -107,6 +117,7 @@ pub fn prune_synced_chat_entries(local: &mut Vec<ChatUiEntry>, persisted: &[Chat
     });
 }
 
+// Sub-sections inside the Customize tab sidebar
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CustomizeSection {
     Mood,
@@ -114,12 +125,14 @@ pub enum CustomizeSection {
     VoiceAndMc,
 }
 
+// Toggle between History and Users inside a selected Discord server
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ServerSubView {
     History,
     Users,
 }
 
+// Time window presets for the token usage bar graph
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UsageRange {
     Hours24,
@@ -129,6 +142,7 @@ pub enum UsageRange {
     CustomDays(u32),
 }
 
+// Live status of the GitHub Releases update checker
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateState {
     Idle,
@@ -138,6 +152,7 @@ pub enum UpdateState {
     Failed(String),
 }
 
+// Which bottom dock popup is currently open on the Overview page
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OverviewPopup {
     CloudLogs,
@@ -232,6 +247,7 @@ pub struct AppState {
 }
 
 impl AppState {
+    // Builds initial app state from saved config and parsed .env lines
     pub fn new(config: AppConfig, env_lines: Vec<EnvLine>) -> Self {
         let budget_input = config.daily_token_budget.to_string();
         let dir_input = config.tahucchi_dir.clone();
@@ -306,6 +322,7 @@ impl AppState {
         }
     }
 
+    // Shows a temporary green/red banner message in the sub-header strip
     pub fn set_status(&mut self, ok: bool, msg: impl Into<String>) {
         self.status_banner = Some((ok, msg.into(), Instant::now()));
     }

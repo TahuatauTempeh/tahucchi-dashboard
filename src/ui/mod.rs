@@ -1,3 +1,9 @@
+// --- FILE PURPOSE ---
+// Root UI renderer for the Tahu dashboard.
+// Draws the top header, sub-header status strip, bottom music drawer, central routed page
+// (with bubbly tab-switch opacity fade & slide), radial navigation, help modal, loading screen,
+// and foreground spark/cursor overlays.
+
 pub mod components;
 pub mod effects;
 pub mod fonts;

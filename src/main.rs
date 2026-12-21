@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// Thin entrypoint for the Tahu desktop app.
+// Sets up the window size, title, runtime icon, and hands control over to eframe.
+
 mod app;
 mod domain;
 mod services;
@@ -8,10 +12,12 @@ use eframe::egui;
 
 // --- DESKTOP ENTRYPOINT ---
 fn main() -> eframe::Result<()> {
+    // Configure the main window title, starting size, and minimum resize bounds
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Tahu")
         .with_inner_size([1140.0, 740.0])
         .with_min_inner_size([880.0, 560.0]);
+    // Attach the bundled Tahu icon if it decoded cleanly
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(icon);
     }
@@ -21,6 +27,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
+    // Start the native GUI event loop and build our main app state
     eframe::run_native(
         "Tahu",
         native_options,
@@ -30,6 +37,7 @@ fn main() -> eframe::Result<()> {
 
 /// Decodes the bundled app icon PNG into a 256x256 RGBA payload for the runtime window and dock.
 fn load_app_icon() -> Option<egui::IconData> {
+    // Embed the PNG bytes right inside the binary so no external file is needed at runtime
     let bytes = include_bytes!("../assets/app_icon.png");
     let decoded = image::load_from_memory(bytes).ok()?;
     let resized = decoded.resize_exact(256, 256, image::imageops::FilterType::Triangle);

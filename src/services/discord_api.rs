@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Lightweight Discord REST API v10 client (zero extra HTTP crates).
+// Fetches guild lists, channel names, user profiles, the bot's own @me avatar,
+// and decodes PNG icons/avatars plus HTTP chunked responses.
+
 use crate::domain::{DiscordGuild, DiscordUserMeta};
 use image::ImageFormat;
 use native_tls::TlsConnector;

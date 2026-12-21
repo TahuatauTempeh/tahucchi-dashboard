@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Custom font loader for egui.
+// Loads Monocraft as the primary UI/monospace font when available and attaches a system CJK
+// fallback font so Japanese/Chinese/Korean text renders cleanly.
+
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 use std::path::PathBuf;
 

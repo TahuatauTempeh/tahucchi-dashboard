@@ -1,5 +1,9 @@
+// --- FILE PURPOSE ---
+// Plain data models for everything the dashboard displays (no UI or database code here).
+
 use std::collections::HashMap;
 
+// One saved message row from the chat_history table (Discord, Minecraft, or #chats)
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct ChatRow {
@@ -10,6 +14,7 @@ pub struct ChatRow {
     pub created_at: f64,
 }
 
+// One tracked user from user_profiles (traits, creator flag, grudge status, activity)
 #[derive(Clone, Debug)]
 pub struct UserProfile {
     pub user_id: String,
@@ -23,6 +28,7 @@ pub struct UserProfile {
     pub last_seen: f64,
 }
 
+// Tracked Minecraft world entry from the mc_worlds table
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct McWorld {
@@ -32,6 +38,7 @@ pub struct McWorld {
     pub last_seen: f64,
 }
 
+// Aggregated token and rate-limit totals for a single AI model
 #[derive(Clone, Debug)]
 pub struct ModelUsage {
     pub model: String,
@@ -42,6 +49,7 @@ pub struct ModelUsage {
     pub rate_limits: i64,
 }
 
+// One timestamped data point plotted on the Usage tab graph
 #[derive(Clone, Debug)]
 pub struct UsagePoint {
     pub created_at: f64,
@@ -49,6 +57,7 @@ pub struct UsagePoint {
     pub status_code: i64,
 }
 
+// Extra profile info fetched live from the Discord REST API
 #[derive(Clone, Debug, Default)]
 pub struct DiscordUserMeta {
     pub display_name: Option<String>,
@@ -58,6 +67,7 @@ pub struct DiscordUserMeta {
     pub avatar_rgba: Option<(usize, usize, Vec<u8>)>,
 }
 
+// Discord server metadata (name, icon pixels, and member IDs)
 #[derive(Clone, Debug, Default)]
 pub struct DiscordGuild {
     pub guild_id: String,
@@ -66,6 +76,7 @@ pub struct DiscordGuild {
     pub member_ids: Vec<String>,
 }
 
+// Full snapshot returned by DbWorker whenever the database refreshes
 #[derive(Clone, Debug, Default)]
 pub struct DbSnapshot {
     pub connected: bool,
@@ -89,6 +100,7 @@ pub struct DbSnapshot {
     pub guilds: Vec<DiscordGuild>,
 }
 
+// Category tags used to color-code lines in the Local Bot Console
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LogLevel {
     Info,
@@ -97,6 +109,7 @@ pub enum LogLevel {
     Mc,
 }
 
+// Single formatted console line captured from the local bot.py stdout/stderr
 #[derive(Clone, Debug)]
 pub struct LogLine {
     pub timestamp: String,

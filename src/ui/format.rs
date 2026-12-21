@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// Small display formatting helpers shared by UI views (comma-separated numbers,
+// channel names, timestamps, and safe UTF-8 string truncation).
+
 use chrono::{Local, TimeZone};
 use std::collections::HashMap;
 
