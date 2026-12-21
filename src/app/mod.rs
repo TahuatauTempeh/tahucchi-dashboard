@@ -47,39 +47,56 @@ pub struct TahucchiDashboardApp {
     chat_rx: Receiver<Result<(String, ChatReplyResult), (String, String)>>,
 }
 
+/* ---------- APP INITIALIZATION ---------- */
+
 impl TahucchiDashboardApp {
-    // Runs once on startup to load config, fonts, theme, DB worker, updater check, and audio players
+    // new(cc) -> Self
+    // └── runs once when the app window opens
+    // └── loads config + fonts + theme, spawns background db/update threads, and builds initial state
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // load saved preferences from config.json (or defaults if first run)
         let config = AppConfig::load();
+        // register monocraft font + cjk fallback before drawing any text
         ui::fonts::install_fonts(&cc.egui_ctx);
+        // apply the saved color palette to egui visuals right away
         theme::by_name(&config.theme).apply_visuals(&cc.egui_ctx);
 
-        // Read .env from the configured bot folder and start the background DB thread
+        // read .env from the configured bot folder (empty vec if missing)
         let env_lines = load_env_file(&config.env_path()).unwrap_or_default();
+        // pull out the supabase database url if present
         let db_url = find_env_value(&env_lines, "DATABASE_URL");
+        // pull out the discord token so we can fetch avatars and server names
         let discord_token = find_env_value(&env_lines, "DISCORD_TOKEN");
+        // compute path to the local sqlite fallback database
         let sqlite_path = config.sqlite_path();
+        // spawn the background database worker thread so queries never freeze the ui
         let db = DbWorker::spawn(db_url, sqlite_path, discord_token, config.fetch_discord_meta);
 
-        // Channels let background threads send results back without blocking the GUI thread
+        // create channels so background threads can send results back safely
         let (update_tx, update_rx) = mpsc::channel();
         let (dialog_tx, dialog_rx) = mpsc::channel();
         let (chat_tx, chat_rx) = mpsc::channel();
-        // Kick off a background release check when the app opens
+        // clone sender so the startup thread can report the latest github release
         let startup_tx = update_tx.clone();
         thread::spawn(move || {
             let _ = startup_tx.send(check_latest_release());
         });
 
+        // start the background music player with the saved effective volume
         let music = MusicPlayer::new(
             config.effective_music_volume(),
             config.music_dir_override.clone(),
         );
+        // build the central mvu state struct
         let mut state = AppState::new(config, env_lines);
+        // mark updater as checking until the startup thread responds
         state.update_status = UpdateState::Checking;
+        // decode the dancing mascot frames right away
         update::reload_mascot_frames(&mut state);
+        // initialize the ui effects engine (sparks, bubbles, pixel cursor)
         let effects = UiEffects::new(state.active_route);
 
+        // hand back the assembled app struct
         Self {
             state,
             db,
@@ -96,29 +113,38 @@ impl TahucchiDashboardApp {
         }
     }
 
-    // Polls DB snapshots, update check results, music loop, and auto-refresh timers
+    /* ---------- BACKGROUND POLLING ---------- */
+
+    // poll_background(&mut self)
+    // └── runs every frame before drawing
+    // └── drains messages from db, updater, file pickers, chat api, and handles auto-refresh
     fn poll_background(&mut self) {
+        // advance the music player state (loop/next track/position updates)
         self.music.poll();
 
-        // Keep DB snapshots, chat replies, pickers, updater, and music playback flowing
+        // drain every new event from the database background thread
         for evt in self.db.poll_events() {
             match evt {
                 DbEvent::Snapshot(snap) => {
-                    // Drop any local pending chat bubbles that just came back from Supabase/SQLite
+                    // drop any local pending chat bubbles that now exist in the db snapshot
                     state::prune_synced_chat_entries(
                         &mut self.state.chat_local_entries,
                         &snap.messages,
                     );
-                    // Unlock the startup loading screen once the first healthy DB snapshot arrives
+                    // if we're still on the startup loading screen, check if sync succeeded
                     if self.state.startup_sync_pending {
                         if snap.connected && snap.error.is_none() {
+                            // unlock the dashboard and trigger the bubbly reveal transition
                             self.state.startup_sync_pending = false;
                             self.state.startup_sync_error = None;
                         } else if let Some(ref err) = snap.error {
+                            // save the error so the loading screen can show retry/continue offline
                             self.state.startup_sync_error = Some(err.clone());
                         }
                     }
+                    // swap in the fresh snapshot
                     self.state.snapshot = snap;
+                    // auto-select the first user profile if none is picked yet
                     if self.state.selected_user_id.is_none() {
                         self.state.selected_user_id = self
                             .state
@@ -127,6 +153,7 @@ impl TahucchiDashboardApp {
                             .first()
                             .map(|p| p.user_id.clone());
                     }
+                    // auto-select the most recent channel if none is picked yet
                     if self.state.selected_channel.is_none() {
                         self.state.selected_channel = self
                             .state
@@ -137,12 +164,13 @@ impl TahucchiDashboardApp {
                     }
                 }
                 DbEvent::ActionStatus { ok, message } => {
+                    // show a short status banner at the top when a db action finishes
                     self.state.set_status(ok, message);
                 }
             }
         }
 
-        // Pick up completed GitHub Releases check results
+        // check if the github release check finished
         while let Ok(res) = self.update_rx.try_recv() {
             self.state.update_status = match res {
                 Ok(info) if info.is_newer => UpdateState::UpdateAvailable(info),
@@ -151,19 +179,23 @@ impl TahucchiDashboardApp {
             };
         }
 
-        // Pick up results from async native OS file/folder picker dialogs
+        // check if any native OS file/folder picker dialog returned a result
         while let Ok(res) = self.dialog_rx.try_recv() {
+            // allow opening pickers again
             self.state.dialog_busy = false;
             match res {
                 DialogResult::BotFolder(Some(dir)) => {
+                    // strip trailing slashes so paths stay tidy
                     let clean = dir.trim_end_matches(&['/', '\\'][..]).to_string();
                     let chosen = if clean.is_empty() { dir } else { clean };
+                    // save the new bot folder and reconnect using its .env
                     self.state.dir_input = chosen.clone();
                     self.state.config.tahucchi_dir = chosen;
                     let _ = self.state.config.save();
                     update::reload_env_and_reconnect(&mut self.state, &self.db);
                 }
                 DialogResult::MusicFolder(Some(dir)) => {
+                    // save the custom music folder and rescan tracks right away
                     self.state.config.music_dir_override = dir.clone();
                     let _ = self.state.config.save();
                     self.music.set_custom_dir(dir);
@@ -176,31 +208,37 @@ impl TahucchiDashboardApp {
                     );
                 }
                 DialogResult::MascotFile(Some(path)) => {
+                    // save the custom gif/png path and switch away from the 3d cube
                     self.state.config.mascot_path = path;
                     self.state.config.mascot_use_cube = false;
                     let _ = self.state.config.save();
                     update::reload_mascot_frames(&mut self.state);
                 }
+                // user hit cancel in the dialog, so do nothing
                 DialogResult::BotFolder(None)
                 | DialogResult::MusicFolder(None)
                 | DialogResult::MascotFile(None) => {}
             }
         }
 
-        // Pick up completed AI chat replies from the background HTTP thread
+        // check if an ai chat reply came back from the background thread
         while let Ok(res) = self.chat_rx.try_recv() {
+            // unlock the chat composer input
             self.state.chat_busy = false;
             let now_hhmm = Local::now().format("%H:%M").to_string();
             match res {
                 Ok((user_text, reply)) => {
+                    // add up prompt + completion tokens for the session counter
                     let total = reply.prompt_tokens + reply.completion_tokens;
                     self.state.chat_session_tokens += total;
                     let detail = format!("{} tok · {:.1}s", total, reply.elapsed_ms as f64 / 1000.0);
+                    // grab current mood (default to warm if empty)
                     let mood = if self.state.snapshot.mood.is_empty() {
                         "warm".to_string()
                     } else {
                         self.state.snapshot.mood.clone()
                     };
+                    // show tahucchi's reply immediately before the db round-trip finishes
                     self.state.chat_local_entries.push(ChatUiEntry {
                         role: ChatUiRole::Assistant,
                         content: reply.reply.clone(),
@@ -209,6 +247,7 @@ impl TahucchiDashboardApp {
                         mood,
                         detail,
                     });
+                    // save both messages + token usage atomically into supabase/sqlite
                     self.db.send(DbCommand::SaveChatTurn {
                         channel_id: "chats".to_string(),
                         user_content: user_text,
@@ -218,6 +257,7 @@ impl TahucchiDashboardApp {
                         prompt_tokens: reply.prompt_tokens,
                         completion_tokens: reply.completion_tokens,
                     });
+                    // play the soft poke sfx when she replies (if enabled in settings)
                     if self.state.config.chat_play_sfx {
                         let vol = self.state.config.effective_sound_volume();
                         if vol > 0.001 {
@@ -226,6 +266,7 @@ impl TahucchiDashboardApp {
                     }
                 }
                 Err((_user_text, err)) => {
+                    // show the api error as a system bubble inside the chat
                     self.state.chat_local_entries.push(ChatUiEntry {
                         role: ChatUiRole::System,
                         content: format!("Reply failed: {err}"),
@@ -238,14 +279,14 @@ impl TahucchiDashboardApp {
             }
         }
 
-        // Clear temporary status banners after 6 seconds
+        // auto-hide status banners after 6 seconds so they don't stick around forever
         if let Some((_, _, at)) = &self.state.status_banner {
             if at.elapsed() > Duration::from_secs(6) {
                 self.state.status_banner = None;
             }
         }
 
-        // Schedule periodic background DB refreshes using the configured interval
+        // trigger a background db refresh whenever the configured timer elapses
         let interval = self.state.config.refresh_interval_secs;
         if interval > 0 && self.state.last_refresh.elapsed() >= Duration::from_secs(interval) {
             self.state.last_refresh = Instant::now();
@@ -254,17 +295,25 @@ impl TahucchiDashboardApp {
     }
 }
 
+/* ---------- EFRAME UPDATE LOOP ---------- */
+
 impl eframe::App for TahucchiDashboardApp {
+    // update(&mut self, ctx, _frame)
+    // └── called by eframe on every gui frame
+    // └── polls background work, schedules repaint rate, draws ui, and handles user clicks
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // first collect any finished background results
         self.poll_background();
 
-        // Keep smooth 30fps+ animation for the rotating 3D object / dancing GIF on Overview
+        // check if the local bot process is still running
         let is_running = self.runner.is_running();
+        // true whenever something smooth is animating on screen
         let animating = self.state.radial_nav_open
             || (self.state.radial_anim > 0.005 && self.state.radial_anim < 0.995)
             || self.state.chat_busy
             || self.state.startup_sync_pending
             || self.state.startup_sync_fade > 0.01;
+        // pick a fast repaint rate for animations, slower when just idling
         if is_running || animating || self.state.active_route == state::Route::Overview {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if self.music.playing && !self.music.paused {
@@ -273,7 +322,7 @@ impl eframe::App for TahucchiDashboardApp {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
 
-        // Render the entire UI frame and collect user actions as AppMessages
+        // render the ui frame and collect any messages emitted by buttons/inputs
         let messages = ui::render(
             ctx,
             &mut self.state,
@@ -282,7 +331,7 @@ impl eframe::App for TahucchiDashboardApp {
             &mut self.effects,
             is_running,
         );
-        // Apply every emitted message in order through the MVU update handler
+        // process every collected message through our mvu update handler
         for msg in messages {
             update::handle_message(
                 &mut self.state,

@@ -40,24 +40,35 @@ pub struct ChatRequestConfig {
     pub user_message: String,
 }
 
-/// Sends a chat turn to Groq/OpenRouter (`cloud`) or local Ollama (`local`) using zero extra crates.
+/* ---------- CHAT REQUEST SENDER ---------- */
+
+// send_chat_request(cfg) -> Result<ChatReplyResult, String>
+// └── sends one chat turn to local ollama (if chat_mode == "local") or groq/openrouter (cloud)
+// └── returns the reply text, which provider/model answered, token counts, and how long it took
 pub fn send_chat_request(cfg: &ChatRequestConfig) -> Result<ChatReplyResult, String> {
+    // start a timer so we can show response time in chat details
     let start = Instant::now();
+    // build the system prompt + recent conversation + new user message array
     let messages = build_messages_json(&cfg.mood, &cfg.creator_traits, &cfg.history, &cfg.user_message);
 
+    // if local mode is selected in settings, talk directly to ollama on localhost:11434
     if cfg.chat_mode == "local" {
+        // default to qwen2.5:3b if no model name is set in .env
         let model = if cfg.ollama_model.trim().is_empty() {
             "qwen2.5:3b"
         } else {
             cfg.ollama_model.trim()
         };
+        // pack the json request body (stream: false so we get one complete json response)
         let payload = json!({
             "model": model,
             "messages": messages,
             "stream": false,
         })
         .to_string();
+        // send plain http post to ollama
         let body = http_post_json("127.0.0.1", 11434, "/api/chat", None, &payload, false)?;
+        // pull the assistant text + token counts out of ollama's json reply
         let (reply, pt, ct) = parse_ollama_chat_json(&body)?;
         return Ok(ChatReplyResult {
             reply,
@@ -69,8 +80,11 @@ pub fn send_chat_request(cfg: &ChatRequestConfig) -> Result<ChatReplyResult, Str
         });
     }
 
+    // collect any provider errors so we can report them together if all fail
     let mut errors = Vec::new();
+    // try groq first if a key is present in .env
     if let Some(key) = cfg.groq_api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        // fallback to the same default model bot.py uses
         let model = if cfg.groq_model.trim().is_empty() {
             "openai/gpt-oss-120b"
         } else {
@@ -83,6 +97,7 @@ pub fn send_chat_request(cfg: &ChatRequestConfig) -> Result<ChatReplyResult, Str
             "max_tokens": 280,
         })
         .to_string();
+        // call groq's openai-compatible endpoint over tls
         match http_post_json(
             "api.groq.com",
             443,
@@ -108,6 +123,7 @@ pub fn send_chat_request(cfg: &ChatRequestConfig) -> Result<ChatReplyResult, Str
         }
     }
 
+    // if groq wasn't set or failed, try openrouter as backup
     if let Some(key) = cfg
         .openrouter_api_key
         .as_deref()
@@ -158,17 +174,24 @@ pub fn send_chat_request(cfg: &ChatRequestConfig) -> Result<ChatReplyResult, Str
     }
 }
 
+/* ---------- PROMPT BUILDER ---------- */
+
+// build_messages_json(mood, creator_traits, history, user_message) -> Vec<Value>
+// └── builds the system persona prompt (matching bot.py's kuudere style), recent history, and new turn
+// └── careful: caps history to the last 12 messages so free-tier tokens don't blow up
 pub fn build_messages_json(
     mood: &str,
     creator_traits: &str,
     history: &[ChatMessage],
     user_message: &str,
 ) -> Vec<Value> {
+    // default mood to warm if nothing is stored yet
     let active_mood = if mood.trim().is_empty() {
         "warm"
     } else {
         mood.trim()
     };
+    // build tahucchi's deadpan/kuudere system prompt so dashboard chat matches discord
     let mut sys_prompt = format!(
         "You are Tahucchi, a real kuudere girl chatting with your creator in the private desktop dashboard.\n\
          Vibe: chill, dry, deadpan, low-energy; subtly caring underneath—never needlessly mean, hostile, or edgy. \
@@ -180,11 +203,14 @@ pub fn build_messages_json(
          Reply with only your words (no name prefix, no hidden tags).\n\
          Current mood: {active_mood}."
     );
+    // append remembered notes about the creator if any exist in the db
     if !creator_traits.trim().is_empty() {
         sys_prompt.push_str(&format!(" Remembered notes about your creator: {}.", creator_traits.trim()));
     }
 
+    // start the array with the system prompt
     let mut out = vec![json!({ "role": "system", "content": sys_prompt })];
+    // only include the most recent 12 turns to save tokens
     let start_idx = history.len().saturating_sub(12);
     for msg in &history[start_idx..] {
         let role = if msg.role == "assistant" {
@@ -194,12 +220,18 @@ pub fn build_messages_json(
         };
         out.push(json!({ "role": role, "content": msg.content }));
     }
+    // finally tack on the brand-new message the user just sent
     out.push(json!({ "role": "user", "content": user_message }));
     out
 }
 
+/* ---------- RESPONSE PARSERS ---------- */
+
+// parse_openai_chat_json(raw) -> Result<(reply, prompt_tokens, completion_tokens), String>
+// └── extracts text + token usage from groq/openrouter (openai-format) json responses
 pub fn parse_openai_chat_json(raw: &str) -> Result<(String, i64, i64), String> {
     let v: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    // walk choices[0].message.content and reject empty replies
     let reply = v
         .get("choices")
         .and_then(|c| c.get(0))
@@ -210,6 +242,7 @@ pub fn parse_openai_chat_json(raw: &str) -> Result<(String, i64, i64), String> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "missing choices[0].message.content".to_string())?
         .to_string();
+    // pull token counts (default to 0 if the provider didn't include usage)
     let pt = v
         .get("usage")
         .and_then(|u| u.get("prompt_tokens"))
@@ -223,6 +256,8 @@ pub fn parse_openai_chat_json(raw: &str) -> Result<(String, i64, i64), String> {
     Ok((reply, pt, ct))
 }
 
+// parse_ollama_chat_json(raw) -> Result<(reply, prompt_tokens, completion_tokens), String>
+// └── extracts text + token counts from local ollama /api/chat json responses
 pub fn parse_ollama_chat_json(raw: &str) -> Result<(String, i64, i64), String> {
     let v: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let reply = v
