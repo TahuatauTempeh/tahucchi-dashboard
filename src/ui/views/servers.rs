@@ -1,3 +1,7 @@
+// --- FILE PURPOSE ---
+// Unified Servers tab combining Discord server cards (plus Minecraft, DMs & Local Terminal)
+// with a drill-down switcher between channel History and User Profiles.
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, ServerSubView};
 use crate::ui::components::{badge_pill, primary_pill_btn, secondary_pill_btn};

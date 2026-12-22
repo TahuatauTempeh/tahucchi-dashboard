@@ -1,6 +1,17 @@
+// --- FILE PURPOSE ---
+// MVU update handler for all AppMessage actions.
+// Updates AppState, saves config/.env changes, sends commands to DbWorker,
+// controls audio/bot runner processes, and spawns background threads for dialogs and chat replies.
+
 use crate::app::message::AppMessage;
-use crate::app::state::{AppState, Route, UpdateState};
+use crate::app::state::{
+    AppState, ChatUiEntry, ChatUiRole, NotificationAction, Route, UpdateState,
+};
 use crate::app::DialogResult;
+use crate::services::chat_service::{
+    send_chat_request, ChatMessage, ChatReplyResult, ChatRequestConfig,
+};
+use chrono::Local;
 use crate::services::config_service::{
     detect_tahucchi_dir, find_env_value, load_env_file, save_env_file, upsert_env_value,
 };
@@ -33,17 +44,100 @@ pub fn handle_message(
     effects: &mut UiEffects,
     update_tx: &Sender<Result<ReleaseInfo, String>>,
     dialog_tx: &Sender<DialogResult>,
+    chat_tx: &Sender<Result<(String, ChatReplyResult), (String, String)>>,
 ) {
     match msg {
         AppMessage::Navigate(route) => {
             state.active_route = route;
             state.show_help_modal = false;
+            state.radial_nav_open = false;
+            state.chat_rail_open = false;
+            state.show_notifications_popup = false;
+        }
+        AppMessage::ToggleRadialNav => {
+            state.radial_nav_open = !state.radial_nav_open;
+        }
+        AppMessage::CloseRadialNav => {
+            state.radial_nav_open = false;
+        }
+        AppMessage::DismissStartupSync => {
+            state.startup_sync_pending = false;
+            state.startup_sync_error = None;
+        }
+        AppMessage::ToggleChatRail => {
+            state.chat_rail_open = !state.chat_rail_open;
+        }
+        AppMessage::SetChatMode(mode) => {
+            state.config.chat_mode = if mode == "local" {
+                "local".to_string()
+            } else {
+                "cloud".to_string()
+            };
+            let _ = state.config.save();
+        }
+        AppMessage::SetChatShowDetails(enabled) => {
+            state.config.chat_show_details = enabled;
+            let _ = state.config.save();
+        }
+        AppMessage::SetChatShowTimestamps(enabled) => {
+            state.config.chat_show_timestamps = enabled;
+            let _ = state.config.save();
+        }
+        AppMessage::SetChatPlaySfx(enabled) => {
+            state.config.chat_play_sfx = enabled;
+            let _ = state.config.save();
+        }
+        AppMessage::SendChatMessage(raw) => {
+            handle_send_chat(state, db, raw, chat_tx);
         }
         AppMessage::OpenSettingsSection(key) => {
             state.active_route = Route::Settings;
             state.settings_expanded.insert(key);
             state.show_help_modal = false;
+            state.chat_rail_open = false;
+            state.show_notifications_popup = false;
             effects.trigger_settings_pulse();
+        }
+        AppMessage::ToggleNotificationsPopup => {
+            state.show_notifications_popup = !state.show_notifications_popup;
+            if state.show_notifications_popup {
+                state.show_help_modal = false;
+                for n in &mut state.notifications {
+                    n.read = true;
+                }
+            }
+        }
+        AppMessage::CloseNotificationsPopup => {
+            state.show_notifications_popup = false;
+        }
+        AppMessage::DismissNotification(id) => {
+            state.notifications.retain(|n| n.id != id);
+        }
+        AppMessage::DismissToast(id) => {
+            if let Some(item) = state.notifications.iter_mut().find(|n| n.id == id) {
+                item.toast_dismissed = true;
+                item.toast_drag_x = 0.0;
+            }
+        }
+        AppMessage::ClearNotifications => {
+            state.notifications.clear();
+        }
+        AppMessage::ClickNotification(id) => {
+            let mut action = NotificationAction::None;
+            if let Some(item) = state.notifications.iter_mut().find(|n| n.id == id) {
+                item.read = true;
+                item.toast_dismissed = true;
+                action = item.action.clone();
+            }
+            state.show_notifications_popup = false;
+            if let NotificationAction::OpenSettingsSection(sec) = action {
+                state.active_route = Route::Settings;
+                state.settings_expanded.insert(sec);
+                state.show_help_modal = false;
+                state.radial_nav_open = false;
+                state.chat_rail_open = false;
+                effects.trigger_settings_pulse();
+            }
         }
         AppMessage::ToggleHelpModal => {
             state.show_help_modal = !state.show_help_modal;
@@ -184,6 +278,10 @@ pub fn handle_message(
         }
         AppMessage::RefreshData => {
             state.last_refresh = Instant::now();
+            if state.startup_sync_pending {
+                state.startup_sync_error = None;
+                state.startup_sync_started_at = Instant::now();
+            }
             effects.trigger_refresh();
             db.send(DbCommand::Refresh);
         }
@@ -465,4 +563,168 @@ pub fn split_traits(raw: &str) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
         .collect()
+}
+
+// Handles direct chat input: runs local slash commands immediately or spawns a background LLM request
+fn handle_send_chat(
+    state: &mut AppState,
+    db: &DbWorker,
+    raw: String,
+    chat_tx: &Sender<Result<(String, ChatReplyResult), (String, String)>>,
+) {
+    let text = raw.trim().to_string();
+    if text.is_empty() {
+        return;
+    }
+    state.chat_history_nav.push(text.clone());
+    state.chat_history_idx = state.chat_history_nav.len();
+    let now_hhmm = Local::now().format("%H:%M").to_string();
+
+    if text.starts_with('/') {
+        let mut parts = text.split_whitespace();
+        let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
+        let sys_reply = match cmd.as_str() {
+            "/help" => "/mood [name] · /memory · /persona · /stats".to_string(),
+            "/stats" => {
+                let today_tok: i64 = state
+                    .snapshot
+                    .today_usage
+                    .iter()
+                    .map(|u| u.total_tokens)
+                    .sum();
+                let grudges = state
+                    .snapshot
+                    .profiles
+                    .iter()
+                    .filter(|p| p.is_offended)
+                    .count();
+                format!(
+                    "/stats — Session: {} tok · Today total: {} tok · Active grudges: {grudges}",
+                    state.chat_session_tokens, today_tok
+                )
+            }
+            "/memory" => {
+                if let Some(creator) = state.snapshot.profiles.iter().find(|p| p.is_creator) {
+                    format!(
+                        "/memory — {}: {}",
+                        creator.display_name,
+                        if creator.traits.trim().is_empty() {
+                            "(no traits saved yet)"
+                        } else {
+                            creator.traits.trim()
+                        }
+                    )
+                } else {
+                    "/memory — No creator profile found in database yet.".to_string()
+                }
+            }
+            "/persona" => {
+                let mood = if state.snapshot.mood.is_empty() {
+                    "warm"
+                } else {
+                    &state.snapshot.mood
+                };
+                format!(
+                    "/persona — Mood: {mood} · Mode: {} (configure in Settings)",
+                    state.config.chat_mode
+                )
+            }
+            "/mood" => {
+                if let Some(next_mood) = parts.next() {
+                    db.send(DbCommand::SetMood(next_mood.to_ascii_lowercase()));
+                    format!("/mood — Switching mood to '{}'.", next_mood.to_ascii_lowercase())
+                } else {
+                    let mood = if state.snapshot.mood.is_empty() {
+                        "warm"
+                    } else {
+                        &state.snapshot.mood
+                    };
+                    format!("/mood — Current mood: {mood}. Try /mood playful")
+                }
+            }
+            _ => format!("Unknown command: {cmd}. Try /help."),
+        };
+        state.chat_local_entries.push(ChatUiEntry {
+            role: ChatUiRole::System,
+            content: sys_reply,
+            timestamp: now_hhmm,
+            created_unix: chrono::Utc::now().timestamp() as f64,
+            mood: String::new(),
+            detail: String::new(),
+        });
+        return;
+    }
+
+    if state.chat_busy {
+        return;
+    }
+    state.chat_local_entries.push(ChatUiEntry {
+        role: ChatUiRole::User,
+        content: text.clone(),
+        timestamp: now_hhmm,
+        created_unix: chrono::Utc::now().timestamp() as f64,
+        mood: String::new(),
+        detail: String::new(),
+    });
+    state.chat_busy = true;
+
+    let persisted: Vec<_> = state
+        .snapshot
+        .messages
+        .iter()
+        .filter(|m| m.channel_id == "chats" || m.channel_id == "terminal")
+        .collect();
+    let pstart = persisted.len().saturating_sub(10);
+    let mut history: Vec<ChatMessage> = persisted[pstart..]
+        .iter()
+        .map(|m| ChatMessage {
+            role: m.role.clone(),
+            content: m.content.clone(),
+        })
+        .collect();
+    for entry in state.chat_local_entries.iter().rev().skip(1).take(6).rev() {
+        match entry.role {
+            ChatUiRole::User => history.push(ChatMessage {
+                role: "user".to_string(),
+                content: entry.content.clone(),
+            }),
+            ChatUiRole::Assistant => history.push(ChatMessage {
+                role: "assistant".to_string(),
+                content: entry.content.clone(),
+            }),
+            ChatUiRole::System => {}
+        }
+    }
+
+    let creator_traits = state
+        .snapshot
+        .profiles
+        .iter()
+        .find(|p| p.is_creator)
+        .map(|p| p.traits.clone())
+        .unwrap_or_default();
+
+    let req_cfg = ChatRequestConfig {
+        chat_mode: state.config.chat_mode.clone(),
+        groq_api_key: find_env_value(&state.env_lines, "GROQ_API_KEY"),
+        groq_model: find_env_value(&state.env_lines, "GROQ_MODEL")
+            .unwrap_or_else(|| "openai/gpt-oss-120b".to_string()),
+        openrouter_api_key: find_env_value(&state.env_lines, "OPENROUTER_API_KEY"),
+        openrouter_model: find_env_value(&state.env_lines, "OPENROUTER_MODEL")
+            .unwrap_or_else(|| "openrouter/free".to_string()),
+        ollama_model: find_env_value(&state.env_lines, "OLLAMA_MODEL")
+            .unwrap_or_else(|| "qwen2.5:3b".to_string()),
+        mood: state.snapshot.mood.clone(),
+        creator_traits,
+        history,
+        user_message: text.clone(),
+    };
+
+    let tx = chat_tx.clone();
+    thread::spawn(move || {
+        let out = send_chat_request(&req_cfg)
+            .map(|r| (text.clone(), r))
+            .map_err(|e| (text, e));
+        let _ = tx.send(out);
+    });
 }

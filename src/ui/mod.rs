@@ -1,3 +1,9 @@
+// --- FILE PURPOSE ---
+// Root UI renderer for the Tahu dashboard.
+// Draws the top header, sub-header status strip, bottom music drawer, central routed page
+// (with bubbly tab-switch opacity fade & slide), radial navigation, help modal, loading screen,
+// and foreground spark/cursor overlays.
+
 pub mod components;
 pub mod effects;
 pub mod fonts;
@@ -6,12 +12,13 @@ pub mod theme;
 pub mod views;
 
 use crate::app::message::AppMessage;
-use crate::app::state::{AppState, Route, UpdateState};
+use crate::app::state::{AppState, Route};
 use crate::services::music_service::{format_mm_ss, MusicPlayer};
 use crate::services::process_service::BotRunner;
 use crate::ui::components::{
-    badge_pill, danger_pill_btn, gear_icon_btn, help_icon_btn, primary_pill_btn,
-    secondary_pill_btn, segmented_nav,
+    badge_pill, bell_icon_btn, danger_pill_btn, gear_icon_btn, help_icon_btn, primary_pill_btn,
+    refresh_pill_btn, render_notifications_popup, render_radial_nav, render_sync_loading_screen,
+    render_top_toasts, secondary_pill_btn,
 };
 use crate::ui::effects::UiEffects;
 use crate::ui::format::truncate_chars;
@@ -35,7 +42,7 @@ pub fn render(
 ) -> Vec<AppMessage> {
     let palette = by_name(&state.config.theme);
     palette.apply_visuals(ctx);
-    effects.update(ctx, state.active_route);
+    effects.update(ctx, state.active_route, state.startup_sync_pending);
 
     // Lazily upload the embedded Tahu logo texture once
     if state.logo_texture.is_none() {
@@ -55,7 +62,14 @@ pub fn render(
     let mut messages = Vec::new();
 
     // --- 1. TOP PEBBLE HEADER ---
-    // Brand logo + "Tahu" left | Segmented nav centered | Refresh, Help (?), Settings (gear) right
+    // Brand logo + "Tahu" left | Refresh (1.5s spin), Bell, Help (?), Settings (gear) right
+    let header_rev = effects.header_reveal();
+    let workspace_rev = effects.workspace_reveal();
+    let bottom_rev = effects.bottom_reveal();
+    let radial_rev = effects.radial_reveal();
+    let unread_count = state.unread_notification_count();
+    let refresh_prog = effects.refresh_progress();
+
     egui::TopBottomPanel::top("pebble_top_header")
         .frame(
             Frame::new()
@@ -64,6 +78,10 @@ pub fn render(
                 .inner_margin(Margin::symmetric(16, 10)),
         )
         .show(ctx, |ui| {
+            ui.multiply_opacity(header_rev);
+            if header_rev < 0.99 {
+                ui.add_space((1.0 - header_rev) * 10.0);
+            }
             ui.horizontal(|ui| {
                 if let Some(logo) = &state.logo_texture {
                     let logo_bg = if palette.is_dark {
@@ -94,17 +112,6 @@ pub fn render(
                     palette.accent,
                 );
 
-                let pad = ((ui.available_width() - 390.0 - 156.0) * 0.5).max(8.0);
-                ui.add_space(pad);
-                if let Some(next_idx) = segmented_nav(
-                    ui,
-                    palette,
-                    Route::LABELS,
-                    state.active_route.nav_index(),
-                ) {
-                    messages.push(AppMessage::Navigate(Route::from_index(next_idx)));
-                }
-
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let in_settings = state.active_route == Route::Settings;
                     if gear_icon_btn(ui, palette, in_settings).clicked() {
@@ -120,58 +127,20 @@ pub fn render(
                         messages.push(AppMessage::ToggleHelpModal);
                     }
 
-                    if secondary_pill_btn(ui, palette, "Refresh", true).clicked() {
+                    if bell_icon_btn(ui, palette, state.show_notifications_popup, unread_count)
+                        .clicked()
+                    {
+                        messages.push(AppMessage::ToggleNotificationsPopup);
+                    }
+
+                    if refresh_pill_btn(ui, palette, refresh_prog).clicked() {
                         messages.push(AppMessage::RefreshData);
                     }
                 });
             });
         });
 
-    // --- 2. SUB-HEADER STRIP ---
-    // Feedback notices on left | Update pill + Local Runner on right
-    egui::TopBottomPanel::top("pebble_sub_header")
-        .frame(
-            Frame::new()
-                .fill(palette.bg_subtle)
-                .stroke(Stroke::new(1.0_f32, palette.border))
-                .inner_margin(Margin::symmetric(16, 6)),
-        )
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if let Some((ok, msg, _)) = &state.status_banner {
-                    let color = if *ok { palette.success } else { palette.danger };
-                    ui.label(RichText::new(msg).color(color).strong());
-                } else if let Some(err) = &state.snapshot.error {
-                    ui.label(
-                        RichText::new(format!("DB notice: {}", truncate_chars(err, 58)))
-                            .color(palette.warning),
-                    );
-                    if secondary_pill_btn(ui, palette, "Report Error", true).clicked() {
-                        messages.push(AppMessage::OpenSettingsSection("report".to_string()));
-                    }
-                }
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if is_running {
-                        if danger_pill_btn(ui, palette, "Stop Local Bot", true).clicked() {
-                            messages.push(AppMessage::StopBot);
-                        }
-                    } else if primary_pill_btn(ui, palette, "Start Local Bot", true).clicked() {
-                        messages.push(AppMessage::StartBot);
-                    }
-
-                    if let UpdateState::UpdateAvailable(info) = &state.update_status {
-                        if primary_pill_btn(ui, palette, &format!("Update {}", info.tag), true)
-                            .clicked()
-                        {
-                            messages.push(AppMessage::OpenUrl(info.download_url.clone()));
-                        }
-                    }
-                });
-            });
-        });
-
-    // --- 3. COLLAPSIBLE BOTTOM MUSIC DRAWER ---
+    // --- 2. COLLAPSIBLE BOTTOM MUSIC DRAWER ---
     egui::TopBottomPanel::bottom("music_player_bar")
         .frame(
             Frame::new()
@@ -180,6 +149,10 @@ pub fn render(
                 .inner_margin(Margin::symmetric(14, 6)),
         )
         .show(ctx, |ui| {
+            ui.multiply_opacity(bottom_rev);
+            if bottom_rev < 0.99 {
+                ui.add_space((1.0 - bottom_rev) * 10.0);
+            }
             let active_folder = music
                 .music_dir
                 .as_ref()
@@ -316,34 +289,54 @@ pub fn render(
     // --- 4. MAIN PAGE ROUTER ---
     egui::CentralPanel::default()
         .frame(
-            Frame::new()
-                .fill(palette.bg_app)
-                .inner_margin(Margin::same(16)),
+            Frame::new().fill(palette.bg_app).inner_margin(Margin {
+                left: 66,
+                right: 16,
+                top: 12,
+                bottom: 12,
+            }),
         )
         .show(ctx, |ui| {
             // Paint soft drifting background shapes behind the workspace cards
             effects.paint_decorative_shapes(ui, palette);
 
-            // Apply subtle vertical slide transition when switching routes
-            let slide = effects.route_slide_offset();
+            // Apply bubbly pop-up slide & staged opacity fade-in when switching routes or after startup
+            let slide = effects.route_slide_offset() + (1.0 - workspace_rev) * 32.0;
+            let pop_opacity = effects.route_pop_opacity() * workspace_rev;
             if slide > 0.1 {
                 ui.add_space(slide);
             }
-            match state.active_route {
-                Route::Overview => {
-                    views::overview::render(ui, state, runner, palette, &mut messages);
+            ui.scope(|ui| {
+                ui.multiply_opacity(pop_opacity);
+                match state.active_route {
+                    Route::Overview => {
+                        views::overview::render(ui, state, runner, is_running, palette, &mut messages);
+                    }
+                    Route::Chats => views::chats::render(ui, state, palette, &mut messages),
+                    Route::Customize => views::customize::render(ui, state, palette, &mut messages),
+                    Route::Servers => views::servers::render(ui, state, palette, &mut messages),
+                    Route::Usage => views::usage::render(ui, state, palette, &mut messages),
+                    Route::Settings => views::settings::render(ui, state, palette, &mut messages),
                 }
-                Route::Customize => views::customize::render(ui, state, palette, &mut messages),
-                Route::Servers => views::servers::render(ui, state, palette, &mut messages),
-                Route::Usage => views::usage::render(ui, state, palette, &mut messages),
-                Route::Settings => views::settings::render(ui, state, palette, &mut messages),
-            }
+            });
         });
+
+    // --- 4b. LEFT-EDGE SEMI-CIRCLE RADIAL NAVIGATION ---
+    render_radial_nav(ctx, state, palette, radial_rev, &mut messages);
+
+    // --- 4c. NOTIFICATION CENTER POPUP & SWIPEABLE TOP TOAST ---
+    render_notifications_popup(ctx, state, palette, &mut messages);
+    if !state.startup_sync_pending {
+        render_top_toasts(ctx, state, palette, &mut messages);
+    }
 
     // --- 5. PER-PAGE HELP POPUP ---
     if state.show_help_modal {
         render_page_help_modal(ctx, state.active_route, palette, &mut messages);
     }
+
+    // --- 5b. STARTUP WISPBYTE SYNC LOADING SCREEN ---
+    render_sync_loading_screen(ctx, state, palette, &mut messages);
 
     // --- 6. FOREGROUND UI SPARKS, TRANSITION SWEEP & PIXEL CURSOR ---
     effects.paint_overlay(ctx, palette);
@@ -363,10 +356,18 @@ fn render_page_help_modal(
             "Overview Help",
             "Live snapshot of Tahucchi across cloud (Supabase) and your local Mac runner.",
             &[
-                "Top cards show live mood, today's API token count, total saved messages, and tracked users.",
-                "Switch between 'Cloud / DB Activity' (live saved chats) and 'Local Console' (stdout logs when running locally).",
-                "Click 'Forgive' on an active grudge to clear silent-treatment mode.",
-                "The bottom-right widget shows the dancing character GIF (or rotating 3D cube in Settings).",
+                "Click the semi-circle on the left edge to fan out radial tabs and switch sections.",
+                "Click Tahucchi on the hero stage to poke her (with SFX, annoyed reactions, and Japanese voice lines).",
+                "Scroll down for KPI cards and bottom pop-up docks (Cloud Logs, Console, Grudges, MC Worlds).",
+            ],
+        ),
+        Route::Chats => (
+            "Chats Help",
+            "Talk directly with Tahucchi inside the dashboard — synced to Supabase (#chats).",
+            &[
+                "Type normally to chat or run /mood, /memory, /persona, /stats, or /help.",
+                "Use Up / Down arrow keys in the prompt box to recall previous messages.",
+                "Configure Chat Mode (Direct API vs Local Ollama) and message details in Settings.",
             ],
         ),
         Route::Customize => (

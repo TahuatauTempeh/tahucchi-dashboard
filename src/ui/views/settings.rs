@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Settings tab organized into collapsible dropdown sections: Appearance & 12 Themes,
+// Audio & Volume mixer, Chats & AI Backend, Dancing Mascot Widget, Bot Folder & Refresh,
+// Secrets (.env editor), About & Updates, and GitHub Bug Reporter.
+
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, Route, UpdateState};
 use crate::services::config_service::EnvLine;
@@ -77,6 +82,73 @@ pub fn render(
                         .changed()
                     {
                         messages.push(AppMessage::SetCustomPixelCursor(pixel_cursor));
+                    }
+                },
+            );
+
+            ui.add_space(8.0);
+
+            // --- CHATS & AI BACKEND ---
+            let chat_hint = if state.config.chat_mode == "local" {
+                "Local (Ollama)".to_string()
+            } else {
+                "Direct API (Cloud)".to_string()
+            };
+            render_dropdown_section(
+                ui,
+                state.settings_expanded.contains("chats"),
+                "chats",
+                "Chats & AI Backend",
+                &chat_hint,
+                theme,
+                messages,
+                |ui, messages| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Chat Mode:");
+                        let is_cloud = state.config.chat_mode != "local";
+                        if (if is_cloud {
+                            primary_pill_btn(ui, theme, "Direct API (Cloud)", true)
+                        } else {
+                            secondary_pill_btn(ui, theme, "Direct API (Cloud)", true)
+                        })
+                        .clicked()
+                        {
+                            messages.push(AppMessage::SetChatMode("cloud".to_string()));
+                        }
+                        if (if !is_cloud {
+                            primary_pill_btn(ui, theme, "Local (Ollama)", true)
+                        } else {
+                            secondary_pill_btn(ui, theme, "Local (Ollama)", true)
+                        })
+                        .clicked()
+                        {
+                            messages.push(AppMessage::SetChatMode("local".to_string()));
+                        }
+                    });
+                    ui.add_space(6.0);
+                    let mut show_details = state.config.chat_show_details;
+                    if ui
+                        .checkbox(
+                            &mut show_details,
+                            "Show chat details (mood pill, tokens & latency)",
+                        )
+                        .changed()
+                    {
+                        messages.push(AppMessage::SetChatShowDetails(show_details));
+                    }
+                    let mut show_ts = state.config.chat_show_timestamps;
+                    if ui
+                        .checkbox(&mut show_ts, "Show message timestamps")
+                        .changed()
+                    {
+                        messages.push(AppMessage::SetChatShowTimestamps(show_ts));
+                    }
+                    let mut play_sfx = state.config.chat_play_sfx;
+                    if ui
+                        .checkbox(&mut play_sfx, "Play reply sound effect")
+                        .changed()
+                    {
+                        messages.push(AppMessage::SetChatPlaySfx(play_sfx));
                     }
                 },
             );

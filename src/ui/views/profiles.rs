@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// User profiles viewer embedded inside the Servers tab.
+// Shows each user's Discord avatar photo, message count, grudge status, forgive button,
+// and an expandable Remembered Traits dropdown for adding/removing personality notes.
+
 use crate::app::message::AppMessage;
 use crate::app::state::AppState;
 use crate::app::update::split_traits;

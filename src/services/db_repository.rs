@@ -1,9 +1,15 @@
+// --- FILE PURPOSE ---
+// Database Repository Pattern layer (Supabase PostgreSQL + local SQLite fallback).
+// Runs all DB queries, atomic SaveChatTurn writes with reconnect-and-retry,
+// and Discord metadata enrichment on a dedicated background worker thread (DbWorker).
+
 use crate::domain::{
     ChatRow, DbSnapshot, DiscordGuild, DiscordUserMeta, McWorld, ModelUsage, UsagePoint,
     UserProfile,
 };
 use crate::services::discord_api::{
-    fetch_bot_guilds, resolve_channel_info, resolve_user_profile, ResolvedChannel,
+    fetch_bot_guilds, resolve_bot_profile, resolve_channel_info, resolve_user_profile,
+    ResolvedChannel,
 };
 use chrono::Local;
 use native_tls::TlsConnector;
@@ -21,6 +27,18 @@ pub trait BotRepository {
     fn set_mood(&mut self, mood: &str, ts: f64) -> Result<(), String>;
     fn forgive_user(&mut self, user_id: &str) -> Result<(), String>;
     fn update_traits(&mut self, user_id: &str, traits: &str) -> Result<(), String>;
+    #[allow(clippy::too_many_arguments)]
+    fn save_chat_turn(
+        &mut self,
+        channel_id: &str,
+        user_content: &str,
+        assistant_content: &str,
+        provider: &str,
+        model: &str,
+        prompt_tokens: i64,
+        completion_tokens: i64,
+        ts: f64,
+    ) -> Result<(), String>;
 }
 
 pub struct PostgresRepository {
@@ -206,6 +224,41 @@ impl BotRepository for PostgresRepository {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+
+    fn save_chat_turn(
+        &mut self,
+        channel_id: &str,
+        user_content: &str,
+        assistant_content: &str,
+        provider: &str,
+        model: &str,
+        prompt_tokens: i64,
+        completion_tokens: i64,
+        ts: f64,
+    ) -> Result<(), String> {
+        let mut tx = self.client.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO chat_history (channel_id, role, content, created_at) VALUES ($1, 'user', $2, $3)",
+            &[&channel_id, &user_content, &ts],
+        )
+        .map_err(|e| e.to_string())?;
+        let reply_ts = ts + 0.001;
+        tx.execute(
+            "INSERT INTO chat_history (channel_id, role, content, created_at) VALUES ($1, 'assistant', $2, $3)",
+            &[&channel_id, &assistant_content, &reply_ts],
+        )
+        .map_err(|e| e.to_string())?;
+        let p = prompt_tokens.max(0) as i32;
+        let c = completion_tokens.max(0) as i32;
+        let t = p.saturating_add(c);
+        tx.execute(
+            "INSERT INTO usage_logs (provider, model, prompt_tokens, completion_tokens, total_tokens, status_code, created_at) \
+             VALUES ($1, $2, $3, $4, $5, 200, $6)",
+            &[&provider, &model, &p, &c, &t, &reply_ts],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
 }
 
 pub struct SqliteRepository {
@@ -371,6 +424,43 @@ impl BotRepository for SqliteRepository {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+
+    fn save_chat_turn(
+        &mut self,
+        channel_id: &str,
+        user_content: &str,
+        assistant_content: &str,
+        provider: &str,
+        model: &str,
+        prompt_tokens: i64,
+        completion_tokens: i64,
+        ts: f64,
+    ) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO chat_history (channel_id, role, content, created_at) VALUES (?1, 'user', ?2, ?3)",
+                rusqlite::params![channel_id, user_content, ts],
+            )
+            .map_err(|e| e.to_string())?;
+        let reply_ts = ts + 0.001;
+        self.conn
+            .execute(
+                "INSERT INTO chat_history (channel_id, role, content, created_at) VALUES (?1, 'assistant', ?2, ?3)",
+                rusqlite::params![channel_id, assistant_content, reply_ts],
+            )
+            .map_err(|e| e.to_string())?;
+        let p = prompt_tokens.max(0);
+        let c = completion_tokens.max(0);
+        let t = p + c;
+        self.conn
+            .execute(
+                "INSERT INTO usage_logs (provider, model, prompt_tokens, completion_tokens, total_tokens, status_code, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 200, ?6)",
+                rusqlite::params![provider, model, p, c, t, reply_ts],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 }
 
 pub enum DbCommand {
@@ -386,6 +476,15 @@ pub enum DbCommand {
     UpdateTraits {
         user_id: String,
         traits: String,
+    },
+    SaveChatTurn {
+        channel_id: String,
+        user_content: String,
+        assistant_content: String,
+        provider: String,
+        model: String,
+        prompt_tokens: i64,
+        completion_tokens: i64,
     },
 }
 
@@ -417,6 +516,7 @@ impl DbWorker {
             let mut channel_cache: HashMap<String, Option<ResolvedChannel>> = HashMap::new();
             let mut user_cache: HashMap<String, Option<DiscordUserMeta>> = HashMap::new();
             let mut guild_cache: Option<Vec<DiscordGuild>> = None;
+            let mut bot_profile_cache: Option<Option<DiscordUserMeta>> = None;
             let mut repo = connect_repository(&db_url, &sq_path, &evt_tx);
             let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
             enrich_discord_metadata(
@@ -426,6 +526,7 @@ impl DbWorker {
                 &mut channel_cache,
                 &mut user_cache,
                 &mut guild_cache,
+                &mut bot_profile_cache,
             );
             let _ = evt_tx.send(DbEvent::Snapshot(snap));
 
@@ -441,6 +542,7 @@ impl DbWorker {
                             channel_cache.clear();
                             user_cache.clear();
                             guild_cache = None;
+                            bot_profile_cache = None;
                         }
                         db_url = database_url;
                         sq_path = sqlite_path;
@@ -455,6 +557,7 @@ impl DbWorker {
                             &mut channel_cache,
                             &mut user_cache,
                             &mut guild_cache,
+                            &mut bot_profile_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -470,6 +573,7 @@ impl DbWorker {
                             &mut channel_cache,
                             &mut user_cache,
                             &mut guild_cache,
+                            &mut bot_profile_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -478,10 +582,17 @@ impl DbWorker {
                             repo = connect_repository(&db_url, &sq_path, &evt_tx);
                         }
                         let ts = now_epoch();
-                        let res = match repo.as_mut() {
+                        let mut res = match repo.as_mut() {
                             Some(r) => r.set_mood(&mood, ts),
                             None => Err("Not connected to database".to_string()),
                         };
+                        if res.is_err() {
+                            repo = connect_repository(&db_url, &sq_path, &evt_tx);
+                            res = match repo.as_mut() {
+                                Some(r) => r.set_mood(&mood, ts),
+                                None => Err("Not connected to database".to_string()),
+                            };
+                        }
                         emit_action(&evt_tx, &mut repo, res, format!("Mood updated to '{mood}'."));
                         let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
                         enrich_discord_metadata(
@@ -491,6 +602,7 @@ impl DbWorker {
                             &mut channel_cache,
                             &mut user_cache,
                             &mut guild_cache,
+                            &mut bot_profile_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -498,10 +610,17 @@ impl DbWorker {
                         if repo.is_none() {
                             repo = connect_repository(&db_url, &sq_path, &evt_tx);
                         }
-                        let res = match repo.as_mut() {
+                        let mut res = match repo.as_mut() {
                             Some(r) => r.forgive_user(&user_id),
                             None => Err("Not connected to database".to_string()),
                         };
+                        if res.is_err() {
+                            repo = connect_repository(&db_url, &sq_path, &evt_tx);
+                            res = match repo.as_mut() {
+                                Some(r) => r.forgive_user(&user_id),
+                                None => Err("Not connected to database".to_string()),
+                            };
+                        }
                         emit_action(&evt_tx, &mut repo, res, "Cleared grudge for user.".to_string());
                         let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
                         enrich_discord_metadata(
@@ -511,6 +630,7 @@ impl DbWorker {
                             &mut channel_cache,
                             &mut user_cache,
                             &mut guild_cache,
+                            &mut bot_profile_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -518,10 +638,17 @@ impl DbWorker {
                         if repo.is_none() {
                             repo = connect_repository(&db_url, &sq_path, &evt_tx);
                         }
-                        let res = match repo.as_mut() {
+                        let mut res = match repo.as_mut() {
                             Some(r) => r.update_traits(&user_id, &traits),
                             None => Err("Not connected to database".to_string()),
                         };
+                        if res.is_err() {
+                            repo = connect_repository(&db_url, &sq_path, &evt_tx);
+                            res = match repo.as_mut() {
+                                Some(r) => r.update_traits(&user_id, &traits),
+                                None => Err("Not connected to database".to_string()),
+                            };
+                        }
                         emit_action(&evt_tx, &mut repo, res, "Saved updated traits.".to_string());
                         let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
                         enrich_discord_metadata(
@@ -531,6 +658,69 @@ impl DbWorker {
                             &mut channel_cache,
                             &mut user_cache,
                             &mut guild_cache,
+                            &mut bot_profile_cache,
+                        );
+                        let _ = evt_tx.send(DbEvent::Snapshot(snap));
+                    }
+                    DbCommand::SaveChatTurn {
+                        channel_id,
+                        user_content,
+                        assistant_content,
+                        provider,
+                        model,
+                        prompt_tokens,
+                        completion_tokens,
+                    } => {
+                        if repo.is_none() {
+                            repo = connect_repository(&db_url, &sq_path, &evt_tx);
+                        }
+                        let ts = now_epoch();
+                        let mut res = match repo.as_mut() {
+                            Some(r) => r.save_chat_turn(
+                                &channel_id,
+                                &user_content,
+                                &assistant_content,
+                                &provider,
+                                &model,
+                                prompt_tokens,
+                                completion_tokens,
+                                ts,
+                            ),
+                            None => Err("Not connected to database".to_string()),
+                        };
+                        if res.is_err() {
+                            // One-shot reconnect & retry for idle Supabase pooler disconnects
+                            repo = connect_repository(&db_url, &sq_path, &evt_tx);
+                            res = match repo.as_mut() {
+                                Some(r) => r.save_chat_turn(
+                                    &channel_id,
+                                    &user_content,
+                                    &assistant_content,
+                                    &provider,
+                                    &model,
+                                    prompt_tokens,
+                                    completion_tokens,
+                                    ts,
+                                ),
+                                None => Err("Not connected to database".to_string()),
+                            };
+                        }
+                        if let Err(err) = res {
+                            let _ = evt_tx.send(DbEvent::ActionStatus {
+                                ok: false,
+                                message: format!("Supabase save failed: {err}"),
+                            });
+                            repo = None;
+                        }
+                        let mut snap = poll_snapshot(&mut repo, &db_url, &sq_path);
+                        enrich_discord_metadata(
+                            &mut snap,
+                            &dc_token,
+                            fetch_meta,
+                            &mut channel_cache,
+                            &mut user_cache,
+                            &mut guild_cache,
+                            &mut bot_profile_cache,
                         );
                         let _ = evt_tx.send(DbEvent::Snapshot(snap));
                     }
@@ -561,6 +751,7 @@ fn enrich_discord_metadata(
     channel_cache: &mut HashMap<String, Option<ResolvedChannel>>,
     user_cache: &mut HashMap<String, Option<DiscordUserMeta>>,
     guild_cache: &mut Option<Vec<DiscordGuild>>,
+    bot_profile_cache: &mut Option<Option<DiscordUserMeta>>,
 ) {
     for world in &snap.worlds {
         let key = format!("mc:{}", world.world_id);
@@ -575,6 +766,13 @@ fn enrich_discord_metadata(
     let Some(token) = discord_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
         return;
     };
+
+    if bot_profile_cache.is_none() {
+        *bot_profile_cache = Some(resolve_bot_profile(token));
+    }
+    if let Some(Some(bot_meta)) = bot_profile_cache {
+        snap.bot_profile = Some(bot_meta.clone());
+    }
 
     if guild_cache.is_none() {
         *guild_cache = Some(fetch_bot_guilds(token));
@@ -822,10 +1020,25 @@ mod tests {
         repo.set_mood("playful", 200.0).unwrap();
         repo.forgive_user("1").unwrap();
         repo.update_traits("1", "likes coffee | chill").unwrap();
+        repo.save_chat_turn(
+            "chats",
+            "hello",
+            "hi there",
+            "groq",
+            "openai/gpt-oss-120b",
+            12,
+            8,
+            1001.0,
+        )
+        .unwrap();
 
         let updated = repo.fetch_snapshot(500.0, 500.0).unwrap();
         assert_eq!(updated.mood, "playful");
         assert!(!updated.profiles[0].is_offended);
         assert_eq!(updated.profiles[0].traits, "likes coffee | chill");
+        assert_eq!(updated.messages.len(), 2);
+        assert_eq!(updated.messages[0].channel_id, "chats");
+        assert_eq!(updated.messages[1].content, "hi there");
+        assert_eq!(updated.today_usage[0].total_tokens, 360);
     }
 }

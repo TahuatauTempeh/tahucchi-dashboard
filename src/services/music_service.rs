@@ -1,3 +1,8 @@
+// --- FILE PURPOSE ---
+// Cross-platform audio engine for background music, Tahucchi voice lines, and tap SFX.
+// Uses a persistent AVAudioPlayer JXA helper (macOS) or MediaPlayer PowerShell helper (Windows)
+// so volume sliders update live without restarting the current track.
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
