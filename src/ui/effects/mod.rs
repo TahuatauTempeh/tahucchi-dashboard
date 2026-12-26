@@ -65,13 +65,13 @@ impl UiEffects {
             ui_effects::spawnClickSparks(&mut self.sparks, pos);
         }
 
-        // start the staged 3.6s reveal when exiting the startup sync screen
+        // start the staged 5.0s reveal when exiting the startup sync screen
         if self.last_sync_pending && !sync_pending {
             self.startup_reveal = 0.0;
             self.route_transition = 0.0;
             ui_effects::spawnStartupRevealBubbles(&mut self.route_bubbles, ctx.screen_rect());
         } else if self.startup_reveal < 1.0 {
-            self.startup_reveal = (self.startup_reveal + dt / 3.6).min(1.0);
+            self.startup_reveal = (self.startup_reveal + dt / 5.0).min(1.0);
         }
         self.last_sync_pending = sync_pending;
 
@@ -81,14 +81,14 @@ impl UiEffects {
             self.route_transition = 0.0;
             ui_effects::spawnRouteBubbles(&mut self.route_bubbles, ctx.screen_rect());
         } else if self.route_transition < 1.0 {
-            self.route_transition = (self.route_transition + dt / 0.48).min(1.0);
+            self.route_transition = (self.route_transition + dt / 0.78).min(1.0);
         }
 
         if self.refresh_pulse > 0.0 {
-            self.refresh_pulse = (self.refresh_pulse - dt / 1.5).max(0.0);
+            self.refresh_pulse = (self.refresh_pulse - dt / 2.0).max(0.0);
         }
         if self.settings_pulse > 0.0 {
-            self.settings_pulse = (self.settings_pulse - dt / 0.35).max(0.0);
+            self.settings_pulse = (self.settings_pulse - dt / 0.55).max(0.0);
         }
 
         for spark in &mut self.sparks {

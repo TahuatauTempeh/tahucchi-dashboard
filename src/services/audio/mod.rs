@@ -8,7 +8,7 @@ pub use audio_files::{
     formatMmSs, pickFolderDialog, pickMusicFolderDialog,
 };
 pub use music_player::MusicPlayer;
-pub use voice_and_sfx::{playSfxBytes, DialogueVoicePlayer};
+pub use voice_and_sfx::{playSfxBytes, DialogueVoicePlayer, LoadingAudioPlayer};
 
 #[cfg(test)]
 mod tests {

@@ -198,3 +198,182 @@ $mp.Stop(); $mp.Close()
             });
     }
 }
+
+// looping background music player dedicated to the startup loading screen
+pub struct LoadingAudioPlayer {
+    child: Arc<Mutex<Option<(Child, Option<ChildStdin>)>>>,
+}
+
+impl LoadingAudioPlayer {
+    // fn new()
+    // └── creates an idle loading loop audio player
+    pub fn new() -> Self {
+        Self {
+            child: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    // fn start(&self, bytes: &[u8], volume: f32)
+    // └── caches the loading loop in temp storage and plays it continuously with live volume
+    pub fn start(&self, bytes: &[u8], volume: f32) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.stop();
+
+        let temp_path = std::env::temp_dir().join("tahu_loading_loop.m4a");
+        let needs_write = match fs::metadata(&temp_path) {
+            Ok(meta) => meta.len() != bytes.len() as u64,
+            Err(_) => true,
+        };
+        if needs_write && fs::write(&temp_path, bytes).is_err() {
+            return;
+        }
+
+        let gain = perceptualGain(volume);
+        if let Ok(mut process_child) = spawnLoopingAudioProcess(&temp_path, gain) {
+            let stdin = process_child.stdin.take();
+            if let Ok(mut guard) = self.child.lock() {
+                *guard = Some((process_child, stdin));
+            }
+        }
+    }
+
+    // fn set_volume(&self, volume: f32)
+    // └── updates looping loading music volume live without restarting playback
+    pub fn set_volume(&self, volume: f32) {
+        let gain = perceptualGain(volume);
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some((ref mut child, ref mut stdin_opt)) = *guard {
+                if matches!(child.try_wait(), Ok(None)) {
+                    if let Some(ref mut stdin) = stdin_opt {
+                        let _ = stdin.write_all(format!("vol {gain:.3}\n").as_bytes());
+                        let _ = stdin.flush();
+                    }
+                }
+            }
+        }
+    }
+
+    // fn stop(&self)
+    // └── cleanly terminates the looping loading audio process if running
+    pub fn stop(&self) {
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some((mut child, mut stdin_opt)) = guard.take() {
+                if let Some(mut stdin) = stdin_opt.take() {
+                    let _ = stdin.write_all(b"quit\n");
+                    let _ = stdin.flush();
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
+impl Default for LoadingAudioPlayer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for LoadingAudioPlayer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+// fn spawnLoopingAudioProcess(path: &Path, gain: f32)
+// └── spawns a native looping player accepting live vol/quit stdin commands
+fn spawnLoopingAudioProcess(path: &Path, gain: f32) -> std::io::Result<Child> {
+    let clamped = gain.clamp(0.0, 1.0);
+    #[cfg(target_os = "macos")]
+    {
+        let script = r#"
+ObjC.import("AVFoundation");
+ObjC.import("Foundation");
+ObjC.import("stdlib");
+var env = $.NSProcessInfo.processInfo.environment;
+var path = env.objectForKey("TAHU_AUDIO_PATH").js;
+var vol = parseFloat(env.objectForKey("TAHU_AUDIO_VOL").js || "0.5");
+var url = $.NSURL.fileURLWithPath(path);
+var player = $.AVAudioPlayer.alloc.initWithContentsOfURLError(url, null);
+var stdin = $.NSFileHandle.fileHandleWithStandardInput;
+if (!player || player.isNil()) { $.exit(1); }
+player.numberOfLoops = -1;
+player.volume = Math.max(0, Math.min(1, isNaN(vol) ? 0.5 : vol));
+player.prepareToPlay;
+player.play;
+var buf = "";
+while (true) {
+    var data = stdin.availableData;
+    if (data.length === 0) break;
+    buf += $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js;
+    var lines = buf.split("\n");
+    buf = lines.pop();
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (line.indexOf("vol ") === 0) {
+            var v = parseFloat(line.slice(4));
+            if (!isNaN(v)) player.setVolume(Math.max(0, Math.min(1, v)));
+        } else if (line === "quit") {
+            player.stop;
+            $.exit(0);
+        }
+    }
+}
+"#;
+        Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", script])
+            .env("TAHU_AUDIO_PATH", path)
+            .env("TAHU_AUDIO_VOL", format!("{clamped:.3}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = r#"
+Add-Type -AssemblyName PresentationCore
+$mp = New-Object System.Windows.Media.MediaPlayer
+$mp.Open([Uri]$env:TAHU_AUDIO_PATH)
+$vol = 0.5
+[double]::TryParse($env:TAHU_AUDIO_VOL, [ref]$vol) | Out-Null
+$mp.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $vol))
+$mp.Add_MediaEnded({ $mp.Position = [TimeSpan]::Zero; $mp.Play() })
+$mp.Play()
+while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line) { break }
+    $line = $line.Trim()
+    if ($line.StartsWith("vol ")) {
+        $v = 0.5
+        if ([double]::TryParse($line.Substring(4), [ref]$v)) {
+            $mp.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $v))
+        }
+    } elseif ($line -eq "quit") {
+        $mp.Stop(); $mp.Close(); break
+    }
+}
+"#;
+        Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .env("TAHU_AUDIO_PATH", path)
+            .env("TAHU_AUDIO_VOL", format!("{clamped:.3}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = clamped;
+        Command::new("ffplay")
+            .args(["-nodisp", "-loop", "0", "-loglevel", "quiet"])
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+}

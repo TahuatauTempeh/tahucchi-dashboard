@@ -4,13 +4,14 @@ pub mod message;
 pub mod state;
 pub mod update;
 
-use crate::services::audio::{playSfxBytes, DialogueVoicePlayer, MusicPlayer};
+use crate::services::audio::{playSfxBytes, DialogueVoicePlayer, LoadingAudioPlayer, MusicPlayer};
 use crate::services::chat::ChatReplyResult;
 use crate::services::config::{findEnvValue, loadEnvFile, AppConfig};
 use crate::services::database::{DbCommand, DbEvent, DbWorker};
 use crate::services::github::{checkLatestRelease, ReleaseInfo};
 use crate::services::process::BotRunner;
 use crate::ui;
+use crate::ui::components::loading_screen::{loading_loop_audio, transition_reveal_sfx};
 use crate::ui::effects::UiEffects;
 use crate::ui::theme;
 use crate::ui::views::overview::live2d_poke_sfx;
@@ -35,6 +36,7 @@ pub struct TahucchiDashboardApp {
     runner: BotRunner,
     music: MusicPlayer,
     voice_player: DialogueVoicePlayer,
+    loading_audio: LoadingAudioPlayer,
     effects: UiEffects,
     update_tx: Sender<Result<ReleaseInfo, String>>,
     update_rx: Receiver<Result<ReleaseInfo, String>>,
@@ -93,6 +95,12 @@ impl TahucchiDashboardApp {
         state.update_status = UpdateState::Checking;
         update::reloadMascotFrames(&mut state);
 
+        // start looping loading screen music while waiting for startup cloud sync
+        let loading_audio = LoadingAudioPlayer::new();
+        if state.startup_sync_pending {
+            loading_audio.start(loading_loop_audio, state.config.effectiveMusicVolume());
+        }
+
         // create ui effects engine seeded with the initial route
         let effects = UiEffects::new(state.active_route);
 
@@ -102,6 +110,7 @@ impl TahucchiDashboardApp {
             runner: BotRunner::new(),
             music,
             voice_player: DialogueVoicePlayer::new(),
+            loading_audio,
             effects,
             update_tx,
             update_rx,
@@ -128,10 +137,10 @@ impl TahucchiDashboardApp {
                         &snapshot.messages,
                     );
 
-                    // unlock startup sync loading screen once connected cleanly
+                    // mark startup sync ready once connected cleanly (held open at least 2.8s)
                     if self.state.startup_sync_pending {
                         if snapshot.connected && snapshot.error.is_none() {
-                            self.state.startup_sync_pending = false;
+                            self.state.startup_sync_ready = true;
                             self.state.startup_sync_error = None;
                         } else if let Some(ref error) = snapshot.error {
                             self.state.startup_sync_error = Some(error.clone());
@@ -307,6 +316,19 @@ impl TahucchiDashboardApp {
             }
         }
 
+        // transition out of loading screen after sync is ready and minimum duration elapsed
+        if self.state.startup_sync_pending
+            && self.state.startup_sync_ready
+            && self.state.startup_sync_started_at.elapsed() >= Duration::from_millis(2800)
+        {
+            self.state.startup_sync_pending = false;
+            self.loading_audio.stop();
+            let sfx_volume = self.state.config.effectiveSoundVolume();
+            if sfx_volume > 0.001 {
+                playSfxBytes("transition", transition_reveal_sfx, sfx_volume);
+            }
+        }
+
         // expire status banner after six seconds
         if let Some((_, _, shown_at)) = &self.state.status_banner {
             if shown_at.elapsed() > Duration::from_secs(6) {
@@ -367,6 +389,7 @@ impl eframe::App for TahucchiDashboardApp {
                 &mut self.runner,
                 &mut self.music,
                 &self.voice_player,
+                &self.loading_audio,
                 &mut self.effects,
                 &self.update_tx,
                 &self.dialog_tx,

@@ -12,12 +12,13 @@ pub use settings_and_data_handlers::splitTraits;
 use crate::app::message::AppMessage;
 use crate::app::state::AppState;
 use crate::app::DialogResult;
-use crate::services::audio::{DialogueVoicePlayer, MusicPlayer};
+use crate::services::audio::{playSfxBytes, DialogueVoicePlayer, LoadingAudioPlayer, MusicPlayer};
 use crate::services::chat::ChatReplyResult;
 use crate::services::config::{findEnvValue, upsertEnvValue};
 use crate::services::database::{DbCommand, DbWorker};
 use crate::services::github::{openInBrowser, ReleaseInfo};
 use crate::services::process::BotRunner;
+use crate::ui::components::loading_screen::transition_reveal_sfx;
 use crate::ui::effects::UiEffects;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
@@ -31,6 +32,7 @@ pub fn handleMessage(
     runner: &mut BotRunner,
     music: &mut MusicPlayer,
     voice_player: &DialogueVoicePlayer,
+    loading_audio: &LoadingAudioPlayer,
     effects: &mut UiEffects,
     update_tx: &Sender<Result<ReleaseInfo, String>>,
     dialog_tx: &Sender<DialogResult>,
@@ -44,6 +46,11 @@ pub fn handleMessage(
         AppMessage::DismissStartupSync => {
             state.startup_sync_pending = false;
             state.startup_sync_error = None;
+            loading_audio.stop();
+            let sfx_volume = state.config.effectiveSoundVolume();
+            if sfx_volume > 0.001 {
+                playSfxBytes("transition", transition_reveal_sfx, sfx_volume);
+            }
         }
 
         // direct chats controls and preferences
@@ -98,7 +105,13 @@ pub fn handleMessage(
         AppMessage::MusicNext => music.next_track(),
         AppMessage::MusicPrev => music.prev_track(),
         AppMessage::SetMasterVolume(volume) => {
-            audio_and_mascot_handlers::handleSetMasterVolume(state, music, voice_player, volume);
+            audio_and_mascot_handlers::handleSetMasterVolume(
+                state,
+                music,
+                voice_player,
+                loading_audio,
+                volume,
+            );
         }
         AppMessage::SetSoundVolume(volume) => {
             state.config.sound_volume = volume.clamp(0.0, 1.0);
@@ -108,7 +121,7 @@ pub fn handleMessage(
             audio_and_mascot_handlers::handleSetVoiceVolume(state, voice_player, volume);
         }
         AppMessage::MusicSetVolume(volume) => {
-            audio_and_mascot_handlers::handleSetMusicVolume(state, music, volume);
+            audio_and_mascot_handlers::handleSetMusicVolume(state, music, loading_audio, volume);
         }
         AppMessage::MusicSeek(secs) => music.seek(secs),
         AppMessage::MusicRescan => {

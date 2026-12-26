@@ -9,6 +9,13 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Strok
 // fallback gif cropped to a 24x24 pixel avatar when discord avatar is not loaded yet
 const fallback_avatar_gif: &[u8] = include_bytes!("../../../assets/tahucchi_live2d.gif");
 
+// seamless looping audio played during the startup sync loading screen
+pub(crate) const loading_loop_audio: &[u8] = include_bytes!("../../../assets/sfx/loading_loop.m4a");
+
+// sparkling reveal chime played when transitioning from loading screen to home
+pub(crate) const transition_reveal_sfx: &[u8] =
+    include_bytes!("../../../assets/sfx/transition_reveal.wav");
+
 // fn renderSyncLoadingScreen(ctx, state, theme, messages)
 // └── paints the fullscreen startup sync overlay with wavy title, coin-flip avatar, and circular text
 pub fn renderSyncLoadingScreen(
@@ -27,7 +34,7 @@ pub fn renderSyncLoadingScreen(
     if state.startup_sync_fade < target {
         state.startup_sync_fade = (state.startup_sync_fade + dt / 0.18).min(1.0);
     } else if state.startup_sync_fade > target {
-        state.startup_sync_fade = (state.startup_sync_fade - dt / 0.52).max(0.0);
+        state.startup_sync_fade = (state.startup_sync_fade - dt / 0.95).max(0.0);
         if state.startup_sync_fade < 0.008 {
             state.startup_sync_fade = 0.0;
         }

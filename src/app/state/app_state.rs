@@ -76,6 +76,7 @@ pub struct AppState {
 
     // startup wispbyte sync gate state
     pub startup_sync_pending: bool,
+    pub startup_sync_ready: bool,
     pub startup_sync_started_at: Instant,
     pub startup_sync_error: Option<String>,
     pub startup_sync_fade: f32,
@@ -165,6 +166,7 @@ impl AppState {
             chat_local_entries: Vec::new(),
             chat_session_tokens: 0,
             startup_sync_pending,
+            startup_sync_ready: false,
             startup_sync_started_at: Instant::now(),
             startup_sync_error: None,
             startup_sync_fade: if startup_sync_pending { 1.0 } else { 0.0 },

@@ -40,7 +40,7 @@ pub(crate) fn spawnClickSparks(sparks: &mut Vec<Spark>, origin: Pos2) {
             pos: origin,
             vel: Vec2::new(cos_a * speed, sin_a * speed),
             age: 0.0,
-            max_age: 0.34,
+            max_age: 0.55,
             size: if index % 2 == 0 { 2.8 } else { 2.0 },
             warm: index % 2 == 0,
         });
@@ -77,7 +77,7 @@ pub(crate) fn spawnStartupRevealBubbles(bubbles: &mut Vec<RouteBubble>, screen: 
             (x, y, vx, vy)
         };
 
-        let max_age = 0.85 + ((index * 19) % 176) as f32 / 100.0;
+        let max_age = 1.6 + ((index * 19) % 220) as f32 / 100.0;
         let radius = 4.0 + ((index * 11) % 92) as f32 / 10.0;
         bubbles.push(RouteBubble {
             pos: Pos2::new(x, y),
@@ -105,7 +105,7 @@ pub(crate) fn spawnRouteBubbles(bubbles: &mut Vec<RouteBubble>, screen: Rect) {
         let y = screen.bottom() - 40.0 - y_jitter * (height * 0.52);
         let speed_y = 28.0 + ((index * 23) % 37) as f32;
         let sway_x = if index % 2 == 0 { 8.0 } else { -8.0 };
-        let max_age = 0.42 + ((index * 19) % 21) as f32 / 100.0;
+        let max_age = 0.75 + ((index * 19) % 40) as f32 / 100.0;
         let radius = 3.0 + ((index * 13) % 46) as f32 / 10.0;
         bubbles.push(RouteBubble {
             pos: Pos2::new(x, y),
