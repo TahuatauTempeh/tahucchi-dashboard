@@ -1,94 +1,129 @@
-// --- FILE PURPOSE ---
-// Small display formatting helpers shared by UI views (comma-separated numbers,
-// channel names, timestamps, and safe UTF-8 string truncation).
+// display formatting helpers
 
+// imports for local timestamp conversion and channel name lookup maps
 use chrono::{Local, TimeZone};
 use std::collections::HashMap;
 
-/* ---------- NUMBER FORMATTING ---------- */
+// number formatting
 
-// format_num(n) -> String
-// └── adds commas every 3 digits (example: 1234567 -> "1,234,567")
-pub fn format_num(n: i64) -> String {
-    // convert the absolute number to digits first
-    let s = n.abs().to_string();
-    let mut out = String::new();
-    // walk backwards so it's easy to drop a comma every 3 characters
-    for (idx, ch) in s.chars().rev().enumerate() {
-        if idx > 0 && idx % 3 == 0 {
-            out.push(',');
+// fn formatNumber(number: i64) -> String
+// └── formats integers with comma separators (for example 1234567 becomes "1,234,567")
+pub fn formatNumber(number: i64) -> String {
+    // convert absolute value into plain digit characters
+    let digit_string = number.abs().to_string();
+
+    // buffer to hold reversed digits with commas inserted
+    let mut reversed_output = String::new();
+
+    // walk digits from right to left so commas land every 3 digits
+    for (index, character) in digit_string.chars().rev().enumerate() {
+        // add a comma before every group of three except the very first
+        if index > 0 && index % 3 == 0 {
+            reversed_output.push(',');
         }
-        out.push(ch);
+
+        // append the current digit
+        reversed_output.push(character);
     }
-    // put the minus sign back at the end before reversing
-    if n < 0 {
-        out.push('-');
+
+    // append the minus sign at the end before reversing the string back
+    if number < 0 {
+        reversed_output.push('-');
     }
-    // flip the string back to normal left-to-right order
-    out.chars().rev().collect()
+
+    // reverse back into normal left-to-right reading order
+    reversed_output.chars().rev().collect()
 }
 
-/* ---------- CHANNEL & TIME FORMATTING ---------- */
+// channel and timestamp formatting
 
-// format_channel(ch) -> String
-// └── turns "mc:<world>" into "MC: <short>" and normal channels into "#name"
-pub fn format_channel(ch: &str) -> String {
-    if let Some(world) = ch.strip_prefix("mc:") {
-        format!("MC: {}", truncate_chars(world, 14))
+// fn formatChannel(channel_id: &str) -> String
+// └── formats minecraft world channels as "MC: <short>" and regular channels as "#<name>"
+pub fn formatChannel(channel_id: &str) -> String {
+    // shorten minecraft bridge world identifiers so they fit cleanly in pills
+    if let Some(world_id) = channel_id.strip_prefix("mc:") {
+        format!("MC: {}", truncateCharacters(world_id, 14))
     } else {
-        format!("#{ch}")
+        // prefix standard channel names with #
+        format!("#{channel_id}")
     }
 }
 
-// format_channel_named(ch, names) -> String
-// └── looks up a friendly discord channel name, or falls back to format_channel
-pub fn format_channel_named(ch: &str, names: &HashMap<String, String>) -> String {
-    names
-        .get(ch)
+// fn formatChannelNamed(channel_id: &str, channel_names: &HashMap<String, String>) -> String
+// └── uses a resolved discord channel name when available, otherwise falls back to formatChannel
+pub fn formatChannelNamed(channel_id: &str, channel_names: &HashMap<String, String>) -> String {
+    // look up the friendly name before falling back
+    channel_names
+        .get(channel_id)
         .cloned()
-        .unwrap_or_else(|| format_channel(ch))
+        .unwrap_or_else(|| formatChannel(channel_id))
 }
 
-// format_ts(epoch) -> String
-// └── turns a unix timestamp (seconds) into "Dec 21, 15:30" in local time
-// └── returns "—" if the timestamp is empty/zero
-pub fn format_ts(epoch: f64) -> String {
-    // skip invalid or empty timestamps
-    if epoch <= 0.0 {
+// fn formatTimestamp(epoch_seconds: f64) -> String
+// └── formats a unix timestamp into local "Mon DD, HH:MM", returning "—" when invalid
+pub fn formatTimestamp(epoch_seconds: f64) -> String {
+    // return a dash placeholder for missing or zero timestamps
+    if epoch_seconds <= 0.0 {
         return "—".to_string();
     }
-    let secs = epoch as i64;
-    // convert unix seconds into local calendar date + clock time
+
+    // convert floating-point seconds to whole integer seconds
+    let whole_seconds = epoch_seconds as i64;
+
+    // format in the user's local timezone
     Local
-        .timestamp_opt(secs, 0)
+        .timestamp_opt(whole_seconds, 0)
         .single()
-        .map(|dt| dt.format("%b %d, %H:%M").to_string())
+        .map(|datetime| datetime.format("%b %d, %H:%M").to_string())
         .unwrap_or_else(|| "—".to_string())
 }
 
-// truncate_chars(s, max) -> String
-// └── safely cuts a utf-8 string after max characters and adds "..."
-// └── careful: uses .chars() so japanese/emoji characters never split mid-byte
-pub fn truncate_chars(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
+// fn truncateCharacters(input_text: &str, max_characters: usize) -> String
+// └── safely cuts a utf-8 string at max_characters and appends "..."
+// └── uses .chars() so multi-byte japanese or emoji characters never split mid-byte
+pub fn truncateCharacters(input_text: &str, max_characters: usize) -> String {
+    // keep the string unchanged when it already fits within the limit
+    if input_text.chars().count() <= max_characters {
+        input_text.to_string()
     } else {
-        let head: String = s.chars().take(max).collect();
-        format!("{head}...")
+        // take only the first max_characters unicode scalars and add ellipsis
+        let prefix: String = input_text.chars().take(max_characters).collect();
+        format!("{prefix}...")
     }
 }
 
+// temporary compatibility aliases while views are migrated in phase 5
+#[allow(unused_imports)]
+pub use formatChannel as format_channel;
+pub use formatChannelNamed as format_channel_named;
+pub use formatNumber as format_num;
+pub use formatTimestamp as format_ts;
+pub use truncateCharacters as truncate_chars;
+
+// unit tests
+
 #[cfg(test)]
 mod tests {
+    // bring all formatting helpers into test scope
     use super::*;
 
+    // fn formattingHelpersHandleEdgeCases()
+    // └── verifies zero, large, and negative numbers plus channel and empty timestamp cases
     #[test]
     fn formatting_helpers_handle_edge_cases() {
-        assert_eq!(format_num(0), "0");
-        assert_eq!(format_num(1234567), "1,234,567");
-        assert_eq!(format_num(-4200), "-4,200");
-        assert_eq!(format_channel("general"), "#general");
-        assert_eq!(format_channel("mc:3c0a7579-c157-4c14"), "MC: 3c0a7579-c157-...");
-        assert_eq!(format_ts(0.0), "—");
+        // check comma grouping and negative sign placement
+        assert_eq!(formatNumber(0), "0");
+        assert_eq!(formatNumber(1234567), "1,234,567");
+        assert_eq!(formatNumber(-4200), "-4,200");
+
+        // check discord and minecraft channel formatting
+        assert_eq!(formatChannel("general"), "#general");
+        assert_eq!(
+            formatChannel("mc:3c0a7579-c157-4c14"),
+            "MC: 3c0a7579-c157-..."
+        );
+
+        // check empty epoch placeholder
+        assert_eq!(formatTimestamp(0.0), "—");
     }
 }

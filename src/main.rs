@@ -1,78 +1,47 @@
-// --- FILE PURPOSE ---
-// Thin entrypoint for the Tahu desktop app.
-// Sets up the window size, title, runtime icon, and hands control over to eframe.
+// allow camelCase function names and lowercase constants to match project style
+#![allow(non_snake_case, non_upper_case_globals)]
 
+// module declarations
 mod app;
+mod app_icon;
 mod domain;
 mod services;
 mod ui;
 
+// imports for the root application struct, icon helper, and egui viewport builder
 use app::TahucchiDashboardApp;
+use app_icon::loadAppIcon;
 use eframe::egui;
 
-/* ---------- ENTRYPOINT ---------- */
+// desktop entrypoint
 
-// main() -> eframe::Result<()>
-// └── sets up the desktop window (title, size, icon) and starts the eframe loop
+// fn main() -> eframe::Result<()>
+// └── configures the native window title, size, and icon, then starts the eframe event loop
 fn main() -> eframe::Result<()> {
     // build the starting window properties
-    let mut viewport = egui::ViewportBuilder::default()
-        // title shown in the window bar
+    let mut viewport_builder = egui::ViewportBuilder::default()
+        // set the title shown in the window bar
         .with_title("Tahu")
-        // default width and height when opened
+        // set the initial window width and height
         .with_inner_size([1140.0, 740.0])
-        // prevent shrinking so small that layouts clip
+        // keep the window large enough that ui layouts never collapse
         .with_min_inner_size([880.0, 560.0]);
-    // attach the bundled icon if it decoded fine
-    if let Some(icon) = load_app_icon() {
-        viewport = viewport.with_icon(icon);
+
+    // attach the bundled tahu icon when decoding succeeds
+    if let Some(window_icon) = loadAppIcon() {
+        viewport_builder = viewport_builder.with_icon(window_icon);
     }
 
-    // pack the viewport into eframe's native options struct
+    // wrap the viewport inside eframe's native options struct
     let native_options = eframe::NativeOptions {
-        viewport,
+        viewport: viewport_builder,
         ..Default::default()
     };
 
-    // launch the app and construct TahucchiDashboardApp once the window is ready
+    // launch the desktop gui loop and construct the main app state
     eframe::run_native(
         "Tahu",
         native_options,
-        Box::new(|cc| Ok(Box::new(TahucchiDashboardApp::new(cc)))),
+        Box::new(|creation_context| Ok(Box::new(TahucchiDashboardApp::new(creation_context)))),
     )
-}
-
-/* ---------- APP ICON ---------- */
-
-// load_app_icon() -> Option<egui::IconData>
-// └── decodes the embedded app_icon.png and resizes it to 256x256 rgba pixels
-// └── returns None if the bytes somehow fail to decode
-fn load_app_icon() -> Option<egui::IconData> {
-    // bake the png bytes right into the exe so we don't depend on external files
-    let bytes = include_bytes!("../assets/app_icon.png");
-    // decode png bytes into an image
-    let decoded = image::load_from_memory(bytes).ok()?;
-    // resize cleanly to 256x256 for dock / taskbar sharpness
-    let resized = decoded.resize_exact(256, 256, image::imageops::FilterType::Triangle);
-    // convert to raw rgba bytes (4 bytes per pixel)
-    let rgba = resized.to_rgba8();
-    // wrap it into egui's IconData format
-    Some(egui::IconData {
-        rgba: rgba.into_raw(),
-        width: 256,
-        height: 256,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::load_app_icon;
-
-    #[test]
-    fn app_icon_decodes_to_256_rgba() {
-        let icon = load_app_icon().expect("bundled app_icon.png should decode cleanly");
-        assert_eq!(icon.width, 256);
-        assert_eq!(icon.height, 256);
-        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
-    }
 }
