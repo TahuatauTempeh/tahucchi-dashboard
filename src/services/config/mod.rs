@@ -14,5 +14,7 @@ pub use env_file::{
 };
 
 // temporary compatibility aliases while callers migrate
+#[allow(unused_imports)]
 pub use app_config::detect_tahucchi_dir;
+#[allow(unused_imports)]
 pub use env_file::{find_env_value, load_env_file, save_env_file, upsert_env_value};

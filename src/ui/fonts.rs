@@ -72,6 +72,7 @@ pub fn installFonts(context: &egui::Context) {
 
 // fn install_fonts(context: &egui::Context)
 // └── compatibility alias during incremental refactor phases
+#[allow(unused_imports)]
 pub use installFonts as install_fonts;
 
 // system font lookup

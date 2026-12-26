@@ -13,4 +13,5 @@ pub use chat_types::{ChatMessage, ChatReplyResult, ChatRequestConfig};
 pub use prompt_builder::{buildMessagesJson, parseOllamaChatJson, parseOpenAiChatJson};
 
 // temporary compatibility alias while callers migrate
+#[allow(unused_imports)]
 pub use chat_client::send_chat_request;

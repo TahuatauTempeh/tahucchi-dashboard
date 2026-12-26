@@ -389,6 +389,7 @@ impl AppConfig {
 
     // fn effective_music_volume(&self) -> f32
     // └── compatibility wrapper during incremental refactor
+    #[allow(dead_code)]
     pub fn effective_music_volume(&self) -> f32 {
         self.effectiveMusicVolume()
     }
@@ -401,6 +402,7 @@ impl AppConfig {
 
     // fn effective_voice_volume(&self) -> f32
     // └── compatibility wrapper during incremental refactor
+    #[allow(dead_code)]
     pub fn effective_voice_volume(&self) -> f32 {
         self.effectiveVoiceVolume()
     }
@@ -413,6 +415,7 @@ impl AppConfig {
 
     // fn effective_sound_volume(&self) -> f32
     // └── compatibility wrapper during incremental refactor
+    #[allow(dead_code)]
     pub fn effective_sound_volume(&self) -> f32 {
         self.effectiveSoundVolume()
     }
