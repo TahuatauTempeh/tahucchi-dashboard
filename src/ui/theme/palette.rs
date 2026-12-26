@@ -127,12 +127,6 @@ impl ThemePalette {
         context.style_mut(|style| style.interaction.selectable_labels = false);
     }
 
-    // fn apply_visuals(&self, context: &egui::Context)
-    // └── compatibility wrapper during incremental refactor phases
-    pub fn apply_visuals(&self, context: &egui::Context) {
-        self.applyVisuals(context);
-    }
-
     // fn cardFrame(&self) -> Frame
     // └── returns a standard rounded card container using the active palette
     pub fn cardFrame(&self) -> Frame {
@@ -144,12 +138,6 @@ impl ThemePalette {
             .inner_margin(Margin::same(14))
     }
 
-    // fn card_frame(&self) -> Frame
-    // └── compatibility wrapper during incremental refactor phases
-    pub fn card_frame(&self) -> Frame {
-        self.cardFrame()
-    }
-
     // fn subtleFrame(&self) -> Frame
     // └── returns a slightly recessed nested frame for inner sections
     pub fn subtleFrame(&self) -> Frame {
@@ -159,11 +147,5 @@ impl ThemePalette {
             .stroke(Stroke::new(1.0_f32, self.border))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::same(10))
-    }
-
-    // fn subtle_frame(&self) -> Frame
-    // └── compatibility wrapper during incremental refactor phases
-    pub fn subtle_frame(&self) -> Frame {
-        self.subtleFrame()
     }
 }

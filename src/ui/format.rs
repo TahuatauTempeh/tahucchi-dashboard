@@ -92,14 +92,6 @@ pub fn truncateCharacters(input_text: &str, max_characters: usize) -> String {
     }
 }
 
-// temporary compatibility aliases while views are migrated in phase 5
-#[allow(unused_imports)]
-pub use formatChannel as format_channel;
-pub use formatChannelNamed as format_channel_named;
-pub use formatNumber as format_num;
-pub use formatTimestamp as format_ts;
-pub use truncateCharacters as truncate_chars;
-
 // unit tests
 
 #[cfg(test)]

@@ -46,7 +46,7 @@ pub fn renderSyncLoadingScreen(
     };
 
     // prefer tahucchi's pixelated discord avatar, falling back to a crop of the bundled gif
-    crate::ui::views::chats::ensure_pixelated_bot_avatar(ctx, state);
+    crate::ui::views::chats::ensurePixelatedBotAvatar(ctx, state);
     if state.bot_avatar_texture.is_none() && state.sync_fallback_avatar.is_none() {
         if let Ok(frames) = crate::services::mascot::decodeGifFrames(fallback_avatar_gif) {
             if let Some(first_frame) = frames.first() {
@@ -65,7 +65,7 @@ pub fn renderSyncLoadingScreen(
                             .copy_from_slice(&first_frame.rgba[src_row..src_row + side * 4]);
                     }
                     let pixels =
-                        crate::ui::views::chats::pixelate_rgba_nearest(&crop, side, side, 24);
+                        crate::ui::views::chats::pixelateRgbaNearest(&crop, side, side, 24);
                     let image = egui::ColorImage::from_rgba_unmultiplied([24, 24], &pixels);
                     state.sync_fallback_avatar = Some(ctx.load_texture(
                         "tahucchi_sync_fallback_px",

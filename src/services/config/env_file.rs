@@ -181,18 +181,6 @@ pub fn upsertEnvValue(lines: &mut Vec<EnvLine>, target_key: &str, new_value: &st
     }));
 }
 
-// compatibility aliases while callers migrate
-pub use findEnvValue as find_env_value;
-#[allow(unused_imports)]
-pub use formatEnvLines as format_env_lines;
-#[allow(unused_imports)]
-pub use isSecretKey as is_secret_key;
-pub use loadEnvFile as load_env_file;
-#[allow(unused_imports)]
-pub use parseEnvString as parse_env_str;
-pub use saveEnvFile as save_env_file;
-pub use upsertEnvValue as upsert_env_value;
-
 // unit tests
 
 #[cfg(test)]

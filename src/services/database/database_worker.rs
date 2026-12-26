@@ -530,5 +530,4 @@ fn localDayBounds() -> (f64, f64) {
     (start_today, week_ago)
 }
 
-// temporary compatibility alias while callers migrate
-pub use nowEpoch as now_epoch;
+

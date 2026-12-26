@@ -13,7 +13,7 @@ use crate::services::process::BotRunner;
 use crate::ui;
 use crate::ui::effects::UiEffects;
 use crate::ui::theme;
-use crate::ui::views::overview::LIVE2D_POKE_SFX;
+use crate::ui::views::overview::live2d_poke_sfx;
 use chrono::Local;
 use eframe::egui;
 use state::{AppState, ChatUiEntry, ChatUiRole, NotificationAction, NotificationKind, UpdateState};
@@ -290,7 +290,7 @@ impl TahucchiDashboardApp {
                     if self.state.config.chat_play_sfx {
                         let volume = self.state.config.effectiveSoundVolume();
                         if volume > 0.001 {
-                            playSfxBytes("poke", LIVE2D_POKE_SFX, volume);
+                            playSfxBytes("poke", live2d_poke_sfx, volume);
                         }
                     }
                 }

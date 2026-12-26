@@ -254,4 +254,4 @@ fn httpPostJson(
 }
 
 // compatibility alias while callers migrate
-pub use sendChatRequest as send_chat_request;
+

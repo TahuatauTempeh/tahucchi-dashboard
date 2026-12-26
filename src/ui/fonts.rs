@@ -70,11 +70,6 @@ pub fn installFonts(context: &egui::Context) {
     context.set_fonts(font_definitions);
 }
 
-// fn install_fonts(context: &egui::Context)
-// └── compatibility alias during incremental refactor phases
-#[allow(unused_imports)]
-pub use installFonts as install_fonts;
-
 // system font lookup
 
 // fn findMonocraftBytes() -> Option<Vec<u8>>

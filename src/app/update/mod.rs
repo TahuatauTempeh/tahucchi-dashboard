@@ -7,12 +7,7 @@ mod settings_and_data_handlers;
 
 pub use audio_and_mascot_handlers::reloadMascotFrames;
 pub(crate) use settings_and_data_handlers::reloadEnvAndReconnect;
-#[allow(unused_imports)]
 pub use settings_and_data_handlers::splitTraits;
-
-// temporary snake_case alias until phase 5 updates all callers
-#[allow(unused_imports)]
-pub use settings_and_data_handlers::splitTraits as split_traits;
 
 use crate::app::message::AppMessage;
 use crate::app::state::AppState;

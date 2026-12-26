@@ -387,24 +387,10 @@ impl AppConfig {
         (self.master_volume * self.music_volume).clamp(0.0, 1.0)
     }
 
-    // fn effective_music_volume(&self) -> f32
-    // └── compatibility wrapper during incremental refactor
-    #[allow(dead_code)]
-    pub fn effective_music_volume(&self) -> f32 {
-        self.effectiveMusicVolume()
-    }
-
     // fn effectiveVoiceVolume(&self) -> f32
     // └── multiplies voice volume by master volume and clamps into 0.0..=1.0
     pub fn effectiveVoiceVolume(&self) -> f32 {
         (self.master_volume * self.voice_volume).clamp(0.0, 1.0)
-    }
-
-    // fn effective_voice_volume(&self) -> f32
-    // └── compatibility wrapper during incremental refactor
-    #[allow(dead_code)]
-    pub fn effective_voice_volume(&self) -> f32 {
-        self.effectiveVoiceVolume()
     }
 
     // fn effectiveSoundVolume(&self) -> f32
@@ -412,17 +398,7 @@ impl AppConfig {
     pub fn effectiveSoundVolume(&self) -> f32 {
         (self.master_volume * self.sound_volume).clamp(0.0, 1.0)
     }
-
-    // fn effective_sound_volume(&self) -> f32
-    // └── compatibility wrapper during incremental refactor
-    #[allow(dead_code)]
-    pub fn effective_sound_volume(&self) -> f32 {
-        self.effectiveSoundVolume()
-    }
 }
-
-// compatibility alias while callers migrate
-pub use detectTahucchiDirectory as detect_tahucchi_dir;
 
 // unit tests
 

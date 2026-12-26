@@ -1,7 +1,7 @@
 // github releases api checker and semver comparison
 
 // imports for chunked http decoding, tls sockets, json parsing, and timeouts
-use crate::services::discord_api::decode_chunked;
+use crate::services::discord::decodeChunked;
 use native_tls::TlsConnector;
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -96,7 +96,7 @@ pub fn checkLatestRelease() -> Result<ReleaseInfo, String> {
         .to_ascii_lowercase()
         .contains("transfer-encoding: chunked")
     {
-        decode_chunked(raw_body)
+        decodeChunked(raw_body)
     } else {
         raw_body.to_vec()
     };
@@ -198,7 +198,7 @@ pub fn isNewerVersion(current_version: &str, latest_version: &str) -> bool {
 }
 
 // compatibility aliases while callers migrate
-pub use checkLatestRelease as check_latest_release;
+
 
 // unit tests
 

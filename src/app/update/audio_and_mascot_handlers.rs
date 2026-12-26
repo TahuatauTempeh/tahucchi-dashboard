@@ -8,7 +8,7 @@ use crate::services::audio::{
 use crate::services::mascot::{
     loadDefaultMascotFrames, loadMascotFrames, pickMascotFileDialog,
 };
-use crate::ui::views::overview::{LIVE2D_ANNOYED_SFX, LIVE2D_POKE_SFX, LIVE2D_VOICE_CLIPS};
+use crate::ui::views::overview::{live2d_annoyed_sfx, live2d_poke_sfx, live2d_voice_clips};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::thread;
@@ -82,9 +82,9 @@ pub(crate) fn handlePlayPokeSfx(state: &AppState, annoyed: bool) {
     let volume = state.config.effectiveSoundVolume();
     if volume > 0.001 {
         if annoyed {
-            playSfxBytes("annoyed", LIVE2D_ANNOYED_SFX, volume);
+            playSfxBytes("annoyed", live2d_annoyed_sfx, volume);
         } else {
-            playSfxBytes("poke", LIVE2D_POKE_SFX, volume);
+            playSfxBytes("poke", live2d_poke_sfx, volume);
         }
     }
 }
@@ -96,11 +96,11 @@ pub(crate) fn handlePlayLive2dVoice(
     voice_player: &DialogueVoicePlayer,
     clip_index: usize,
 ) {
-    if !LIVE2D_VOICE_CLIPS.is_empty() {
+    if !live2d_voice_clips.is_empty() {
         let volume = state.config.effectiveVoiceVolume();
         if volume > 0.001 {
-            let wrapped_index = clip_index % LIVE2D_VOICE_CLIPS.len();
-            voice_player.play_bytes(wrapped_index, LIVE2D_VOICE_CLIPS[wrapped_index], volume);
+            let wrapped_index = clip_index % live2d_voice_clips.len();
+            voice_player.play_bytes(wrapped_index, live2d_voice_clips[wrapped_index], volume);
         }
     }
 }

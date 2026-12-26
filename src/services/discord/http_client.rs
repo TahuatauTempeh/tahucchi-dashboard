@@ -112,5 +112,4 @@ pub fn decodeChunked(mut data: &[u8]) -> Vec<u8> {
     decoded_output
 }
 
-// temporary compatibility alias while callers migrate
-pub use decodeChunked as decode_chunked;
+

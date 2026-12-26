@@ -10,8 +10,7 @@ pub use chat_state::{pruneSyncedChatEntries, ChatUiEntry, ChatUiRole};
 pub use navigation_types::{
     CustomizeSection, OverviewPopup, Route, ServerSubView, UpdateState, UsageRange,
 };
-#[allow(unused_imports)]
-pub use notification_state::{NotificationAction, NotificationItem, NotificationKind};
+pub use notification_state::{NotificationAction, NotificationKind};
 
 #[cfg(test)]
 mod tests {

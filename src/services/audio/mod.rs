@@ -4,29 +4,16 @@ pub mod audio_files;
 pub mod music_player;
 pub mod voice_and_sfx;
 
-// re-export public api (temporary allow until phase 5 switches callers)
-#[allow(unused_imports)]
 pub use audio_files::{
-    findMusicDir, formatMmSs, isAudioFile, pickFolderDialog, pickMusicFolderDialog, scanMusicDir,
+    formatMmSs, pickFolderDialog, pickMusicFolderDialog,
 };
 pub use music_player::MusicPlayer;
-#[allow(unused_imports)]
 pub use voice_and_sfx::{playSfxBytes, DialogueVoicePlayer};
-
-// temporary snake_case aliases until phase 5 updates all callers
-#[allow(unused_imports)]
-pub use audio_files::{
-    findMusicDir as find_music_dir, formatMmSs as format_mm_ss, isAudioFile as is_audio_file,
-    pickFolderDialog as pick_folder_dialog, pickMusicFolderDialog as pick_music_folder_dialog,
-    scanMusicDir as scan_music_dir,
-};
-#[allow(unused_imports)]
-pub use voice_and_sfx::playSfxBytes as play_sfx_bytes;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::services::audio::audio_files::perceptualGain;
+    use crate::services::audio::audio_files::{isAudioFile, perceptualGain};
+    use crate::services::audio::formatMmSs;
     use crate::services::audio::music_player::parseStatLine;
     use std::path::Path;
 

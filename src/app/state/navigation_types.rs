@@ -15,7 +15,7 @@ pub enum Route {
 
 impl Route {
     // ordered routes shown inside the radial navigation wheel
-    pub const ALL: &'static [Route] = &[
+    pub const all_routes: &'static [Route] = &[
         Route::Overview,
         Route::Chats,
         Route::Customize,
@@ -24,8 +24,7 @@ impl Route {
     ];
 
     // display labels matching the radial wheel order above
-    #[allow(dead_code)]
-    pub const LABELS: &'static [&'static str] = &[
+    pub const route_labels: &'static [&'static str] = &[
         "Overview",
         "Chats",
         "Customize",
@@ -49,7 +48,7 @@ impl Route {
     // fn from_index(index: usize)
     // └── converts a radial navigation slot index back into a route
     pub fn from_index(index: usize) -> Self {
-        Self::ALL.get(index).copied().unwrap_or(Route::Overview)
+        Self::all_routes.get(index).copied().unwrap_or(Route::Overview)
     }
 
     // fn from_name(name: &str)

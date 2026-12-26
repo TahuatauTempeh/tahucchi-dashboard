@@ -95,8 +95,7 @@ pub fn openInBrowser(target_url: &str) -> Result<(), String> {
 }
 
 // compatibility aliases while callers migrate
-pub use buildBugReportUrl as build_bug_report_url;
-pub use openInBrowser as open_in_browser;
+
 
 // unit tests
 

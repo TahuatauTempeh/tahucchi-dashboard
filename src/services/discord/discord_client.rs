@@ -359,10 +359,7 @@ pub fn parseUserMetaJson(json_text: &str) -> Option<ParsedDiscordUser> {
 }
 
 // compatibility aliases while callers migrate
-pub use fetchBotGuilds as fetch_bot_guilds;
-pub use resolveBotProfile as resolve_bot_profile;
-pub use resolveChannelInfo as resolve_channel_info;
-pub use resolveUserProfile as resolve_user_profile;
+
 
 // unit tests
 

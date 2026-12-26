@@ -194,7 +194,7 @@ pub fn renderRadialNav(
                     let cy = hub.y + radians.sin() * item_radius;
                     let is_active = active_nav == Some(index);
                     let is_pointed = pointed_index == Some(index);
-                    let label = format!("{} {}", icons[index], Route::LABELS[index]);
+                    let label = format!("{} {}", icons[index], Route::route_labels[index]);
                     let fg = if is_active {
                         Color32::WHITE
                     } else {

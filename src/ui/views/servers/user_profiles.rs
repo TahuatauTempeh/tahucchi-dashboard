@@ -1,23 +1,21 @@
-// --- FILE PURPOSE ---
-// User profiles viewer embedded inside the Servers tab.
-// Shows each user's Discord avatar photo, message count, grudge status, forgive button,
-// and an expandable Remembered Traits dropdown for adding/removing personality notes.
+// discord user profiles viewer with avatars, descriptions, grudge actions, and traits dropdown
 
 use crate::app::message::AppMessage;
 use crate::app::state::AppState;
-use crate::app::update::split_traits;
+use crate::app::update::splitTraits;
 use crate::domain::{DiscordUserMeta, UserProfile};
-use crate::ui::components::{badge_pill, primary_pill_btn, secondary_pill_btn};
-use crate::ui::format::{format_num, format_ts, truncate_chars};
+use crate::ui::components::{badgePill, primaryPillBtn, secondaryPillBtn};
+use crate::ui::format::{formatNumber, formatTimestamp, truncateCharacters};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
-    self, Align, Color32, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, RichText,
+    self, Align, Color32, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, Pos2, RichText,
     ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, TextureOptions, Ui, Vec2,
 };
-
 use std::collections::HashSet;
 
-pub fn render_filtered(
+// fn renderFiltered(ui, state, theme, messages, user_filter)
+// └── renders the user list sidebar and detailed discord profile card with traits dropdown
+pub(crate) fn renderFiltered(
     ui: &mut Ui,
     state: &mut AppState,
     theme: &ThemePalette,
@@ -28,19 +26,19 @@ pub fn render_filtered(
         .snapshot
         .profiles
         .iter()
-        .filter(|p| user_filter.is_none_or(|allowed| allowed.contains(&p.user_id)))
+        .filter(|profile| user_filter.is_none_or(|allowed| allowed.contains(&profile.user_id)))
         .cloned()
         .collect();
 
-    if let Some(sel) = &state.selected_user_id {
-        if !visible_profiles.iter().any(|p| &p.user_id == sel) {
-            state.selected_user_id = visible_profiles.first().map(|p| p.user_id.clone());
+    if let Some(selected) = &state.selected_user_id {
+        if !visible_profiles.iter().any(|profile| &profile.user_id == selected) {
+            state.selected_user_id = visible_profiles.first().map(|profile| profile.user_id.clone());
         }
     } else {
-        state.selected_user_id = visible_profiles.first().map(|p| p.user_id.clone());
+        state.selected_user_id = visible_profiles.first().map(|profile| profile.user_id.clone());
     }
 
-    sync_avatar_textures(ui.ctx(), state);
+    syncAvatarTextures(ui.ctx(), state);
 
     let avail_w = ui.available_width().max(540.0);
     let avail_h = ui.available_height().max(260.0);
@@ -49,7 +47,6 @@ pub fn render_filtered(
     let detail_w = (avail_w - sidebar_w - gap).max(260.0);
 
     ui.horizontal_top(|ui| {
-        // Left Sidebar: Discord Profiles list with 22x22 avatars
         ui.allocate_ui_with_layout(
             Vec2::new(sidebar_w, avail_h),
             Layout::top_down(Align::Min),
@@ -79,26 +76,27 @@ pub fn render_filtered(
                                                 .color(theme.text_secondary),
                                         );
                                     }
-                                    for prof in &visible_profiles {
-                                        let dc = state.snapshot.discord_users.get(&prof.user_id);
-                                        let display = resolved_display_name(prof, dc);
+                                    for profile in &visible_profiles {
+                                        let discord =
+                                            state.snapshot.discord_users.get(&profile.user_id);
+                                        let display = resolvedDisplayName(profile, discord);
                                         let selected = state.selected_user_id.as_deref()
-                                            == Some(prof.user_id.as_str());
-                                        let ring = dc_accent_or(dc, prof, theme);
-                                        let tex = state.avatar_textures.get(&prof.user_id);
+                                            == Some(profile.user_id.as_str());
+                                        let ring = discordAccentOr(discord, profile, theme);
+                                        let texture = state.avatar_textures.get(&profile.user_id);
 
-                                        if draw_sidebar_user_row(
+                                        if drawSidebarUserRow(
                                             ui,
                                             theme,
-                                            prof,
-                                            dc,
+                                            profile,
+                                            discord,
                                             &display,
-                                            tex,
+                                            texture,
                                             ring,
                                             selected,
                                         ) {
                                             messages.push(AppMessage::SelectUser(
-                                                prof.user_id.clone(),
+                                                profile.user_id.clone(),
                                             ));
                                         }
                                         ui.add_space(3.0);
@@ -111,18 +109,17 @@ pub fn render_filtered(
 
         ui.add_space(gap);
 
-        let selected_prof: Option<UserProfile> = state
+        let selected_profile: Option<UserProfile> = state
             .selected_user_id
             .as_ref()
-            .and_then(|id| visible_profiles.iter().find(|p| &p.user_id == id))
+            .and_then(|id| visible_profiles.iter().find(|profile| &profile.user_id == id))
             .cloned();
 
-        // Right Panel: Redesigned Discord Profile Detail Card + Traits Dropdown
         ui.allocate_ui_with_layout(
             Vec2::new(detail_w, avail_h),
             Layout::top_down(Align::Min),
             |ui| {
-                theme.card_frame().show(ui, |ui| {
+                theme.cardFrame().show(ui, |ui| {
                     ui.set_width(ui.available_width().max(200.0));
                     ui.set_height((avail_h - 28.0).max(200.0));
 
@@ -130,7 +127,7 @@ pub fn render_filtered(
                         .id_salt("profile_detail_scroll")
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width().max(180.0));
-                            let Some(prof) = selected_prof else {
+                            let Some(profile) = selected_profile else {
                                 ui.label(
                                     RichText::new(
                                         "Select a user profile to inspect Discord info and traits.",
@@ -140,15 +137,14 @@ pub fn render_filtered(
                                 return;
                             };
 
-                            let dc = state.snapshot.discord_users.get(&prof.user_id);
-                            let display_name = resolved_display_name(&prof, dc);
-                            let username = resolved_username(&prof, dc);
-                            let is_bot = dc.is_some_and(|m| m.is_bot);
-                            let accent_ring = dc_accent_or(dc, &prof, theme);
-                            let avatar_tex = state.avatar_textures.get(&prof.user_id);
-                            let traits = split_traits(&prof.traits);
+                            let discord = state.snapshot.discord_users.get(&profile.user_id);
+                            let display_name = resolvedDisplayName(&profile, discord);
+                            let username = resolvedUsername(&profile, discord);
+                            let is_bot = discord.is_some_and(|meta| meta.is_bot);
+                            let accent_ring = discordAccentOr(discord, &profile, theme);
+                            let avatar_texture = state.avatar_textures.get(&profile.user_id);
+                            let traits = splitTraits(&profile.traits);
 
-                            // 1. Discord Hero Card (Accent banner + 64px rounded avatar + Identity)
                             Frame::new()
                                 .fill(theme.bg_subtle)
                                 .stroke(Stroke::new(1.0_f32, theme.border))
@@ -157,7 +153,6 @@ pub fn render_filtered(
                                 .show(ui, |ui| {
                                     ui.set_width((ui.available_width() - 4.0).max(160.0));
                                     ui.vertical(|ui| {
-                                        // Subtle accent banner strip
                                         let banner_w = ui.available_width().max(120.0);
                                         let (banner_rect, _) = ui.allocate_exact_size(
                                             Vec2::new(banner_w, 24.0),
@@ -171,9 +166,9 @@ pub fn render_filtered(
 
                                         ui.add_space(10.0);
                                         ui.horizontal_top(|ui| {
-                                            draw_avatar(
+                                            drawAvatar(
                                                 ui,
-                                                avatar_tex,
+                                                avatar_texture,
                                                 &display_name,
                                                 64.0,
                                                 accent_ring,
@@ -187,8 +182,8 @@ pub fn render_filtered(
                                                             .font(FontId::proportional(18.0))
                                                             .strong(),
                                                     );
-                                                    if prof.is_creator {
-                                                        badge_pill(
+                                                    if profile.is_creator {
+                                                        badgePill(
                                                             ui,
                                                             "Creator",
                                                             theme.select_bg,
@@ -197,7 +192,7 @@ pub fn render_filtered(
                                                         );
                                                     }
                                                     if is_bot {
-                                                        badge_pill(
+                                                        badgePill(
                                                             ui,
                                                             "Discord Bot",
                                                             theme.select_bg,
@@ -205,8 +200,8 @@ pub fn render_filtered(
                                                             theme.border,
                                                         );
                                                     }
-                                                    if prof.is_offended {
-                                                        badge_pill(
+                                                    if profile.is_offended {
+                                                        badgePill(
                                                             ui,
                                                             "Grudge Active",
                                                             theme.bg_card,
@@ -219,34 +214,34 @@ pub fn render_filtered(
                                                 ui.label(
                                                     RichText::new(format!(
                                                         "@{username}  •  ID: {}",
-                                                        prof.user_id
+                                                        profile.user_id
                                                     ))
                                                     .font(FontId::proportional(12.0))
                                                     .color(theme.text_secondary),
                                                 );
                                                 ui.add_space(6.0);
                                                 ui.horizontal_wrapped(|ui| {
-                                                    badge_pill(
+                                                    badgePill(
                                                         ui,
                                                         &format!(
                                                             "Messages: {}",
-                                                            format_num(prof.message_count)
+                                                            formatNumber(profile.message_count)
                                                         ),
                                                         theme.bg_card,
                                                         theme.text_primary,
                                                         theme.border,
                                                     );
-                                                    badge_pill(
+                                                    badgePill(
                                                         ui,
                                                         &format!(
                                                             "Last Seen: {}",
-                                                            format_ts(prof.last_seen)
+                                                            formatTimestamp(profile.last_seen)
                                                         ),
                                                         theme.bg_card,
                                                         theme.text_primary,
                                                         theme.border,
                                                     );
-                                                    badge_pill(
+                                                    badgePill(
                                                         ui,
                                                         &format!("Traits: {}", traits.len()),
                                                         theme.bg_card,
@@ -261,8 +256,7 @@ pub fn render_filtered(
 
                             ui.add_space(10.0);
 
-                            // 2. Short User Description ("About")
-                            theme.subtle_frame().show(ui, |ui| {
+                            theme.subtleFrame().show(ui, |ui| {
                                 ui.set_width((ui.available_width() - 4.0).max(160.0));
                                 ui.vertical(|ui| {
                                     ui.label(
@@ -272,22 +266,23 @@ pub fn render_filtered(
                                             .color(theme.text_secondary),
                                     );
                                     ui.add_space(3.0);
-                                    let desc = build_short_description(&prof, is_bot, &traits);
+                                    let description =
+                                        buildShortDescription(&profile, is_bot, &traits);
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(desc).color(theme.text_primary),
+                                            RichText::new(description).color(theme.text_primary),
                                         )
                                         .wrap(),
                                     );
                                 });
                             });
 
-                            if prof.is_offended {
+                            if profile.is_offended {
                                 ui.add_space(10.0);
-                                theme.subtle_frame().show(ui, |ui| {
+                                theme.subtleFrame().show(ui, |ui| {
                                     ui.set_width((ui.available_width() - 4.0).max(160.0));
                                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                                        if primary_pill_btn(
+                                        if primaryPillBtn(
                                             ui,
                                             theme,
                                             "Forgive Grudge",
@@ -296,7 +291,7 @@ pub fn render_filtered(
                                         .clicked()
                                         {
                                             messages.push(AppMessage::ForgiveUser(
-                                                prof.user_id.clone(),
+                                                profile.user_id.clone(),
                                             ));
                                         }
                                         ui.add_space(8.0);
@@ -305,10 +300,10 @@ pub fn render_filtered(
                                                 egui::Label::new(
                                                     RichText::new(format!(
                                                         "Silent Treatment Reason: {}",
-                                                        if prof.offended_reason.is_empty() {
+                                                        if profile.offended_reason.is_empty() {
                                                             "unspecified"
                                                         } else {
-                                                            &prof.offended_reason
+                                                            &profile.offended_reason
                                                         }
                                                     ))
                                                     .color(theme.warning)
@@ -323,7 +318,6 @@ pub fn render_filtered(
 
                             ui.add_space(12.0);
 
-                            // 3. Collapsible Traits Dropdown
                             Frame::new()
                                 .fill(theme.bg_subtle)
                                 .stroke(Stroke::new(1.0_f32, theme.border))
@@ -337,7 +331,7 @@ pub fn render_filtered(
                                             "[{arrow}] Remembered Traits ({})",
                                             traits.len()
                                         );
-                                        let hdr_btn = egui::Button::new(
+                                        let header_btn = egui::Button::new(
                                             RichText::new(header_label)
                                                 .font(FontId::proportional(13.0))
                                                 .strong()
@@ -347,7 +341,7 @@ pub fn render_filtered(
                                         .stroke(Stroke::new(1.0_f32, theme.border))
                                         .corner_radius(CornerRadius::same(8))
                                         .min_size(Vec2::new(ui.available_width().max(140.0), 30.0));
-                                        if ui.add(hdr_btn).clicked() {
+                                        if ui.add(header_btn).clicked() {
                                             messages.push(AppMessage::ToggleTraitsDropdown);
                                         }
 
@@ -359,7 +353,7 @@ pub fn render_filtered(
                                                         .color(theme.text_secondary),
                                                 );
                                             } else {
-                                                for (idx, tr) in traits.iter().enumerate() {
+                                                for (index, item) in traits.iter().enumerate() {
                                                     Frame::new()
                                                         .fill(theme.bg_card)
                                                         .stroke(Stroke::new(1.0_f32, theme.border))
@@ -373,7 +367,7 @@ pub fn render_filtered(
                                                             ui.with_layout(
                                                                 Layout::right_to_left(Align::Min),
                                                                 |ui| {
-                                                                    if secondary_pill_btn(
+                                                                    if secondaryPillBtn(
                                                                         ui,
                                                                         theme,
                                                                         "Remove",
@@ -383,10 +377,10 @@ pub fn render_filtered(
                                                                     {
                                                                         messages.push(
                                                                             AppMessage::RemoveTrait {
-                                                                                user_id: prof
+                                                                                user_id: profile
                                                                                     .user_id
                                                                                     .clone(),
-                                                                                trait_index: idx,
+                                                                                trait_index: index,
                                                                             },
                                                                         );
                                                                     }
@@ -395,8 +389,10 @@ pub fn render_filtered(
                                                                         Layout::top_down(Align::Min),
                                                                         |ui| {
                                                                             ui.add(
-                                                                                egui::Label::new(tr)
-                                                                                    .wrap(),
+                                                                                egui::Label::new(
+                                                                                    item,
+                                                                                )
+                                                                                .wrap(),
                                                                             );
                                                                         },
                                                                     );
@@ -418,7 +414,7 @@ pub fn render_filtered(
                                                 );
                                                 let can_add = state.snapshot.connected
                                                     && !state.new_trait_input.trim().is_empty();
-                                                if primary_pill_btn(
+                                                if primaryPillBtn(
                                                     ui,
                                                     theme,
                                                     "Add Trait",
@@ -427,7 +423,7 @@ pub fn render_filtered(
                                                 .clicked()
                                                 {
                                                     messages.push(AppMessage::AddTrait(
-                                                        prof.user_id.clone(),
+                                                        profile.user_id.clone(),
                                                     ));
                                                 }
                                             });
@@ -441,41 +437,46 @@ pub fn render_filtered(
     });
 }
 
-fn sync_avatar_textures(ctx: &egui::Context, state: &mut AppState) {
-    for (uid, meta) in &state.snapshot.discord_users {
-        if state.avatar_textures.contains_key(uid) {
+// fn syncAvatarTextures(ctx, state)
+// └── uploads newly resolved discord avatar images into egui textures once
+fn syncAvatarTextures(ctx: &egui::Context, state: &mut AppState) {
+    for (user_id, meta) in &state.snapshot.discord_users {
+        if state.avatar_textures.contains_key(user_id) {
             continue;
         }
-        if let Some((w, h, rgba)) = &meta.avatar_rgba {
-            let color_image = ColorImage::from_rgba_unmultiplied([*w, *h], rgba);
+        if let Some((width, height, rgba)) = &meta.avatar_rgba {
+            let color_image = ColorImage::from_rgba_unmultiplied([*width, *height], rgba);
             let handle = ctx.load_texture(
-                format!("discord_avatar_{uid}"),
+                format!("discord_avatar_{user_id}"),
                 color_image,
                 TextureOptions::LINEAR,
             );
-            state.avatar_textures.insert(uid.clone(), handle);
+            state.avatar_textures.insert(user_id.clone(), handle);
         }
     }
 }
 
-fn draw_sidebar_user_row(
+// fn drawSidebarUserRow(...)
+// └── draws one selectable user row inside the left profiles sidebar
+#[allow(clippy::too_many_arguments)]
+fn drawSidebarUserRow(
     ui: &mut Ui,
     theme: &ThemePalette,
-    prof: &UserProfile,
-    dc: Option<&DiscordUserMeta>,
+    profile: &UserProfile,
+    discord: Option<&DiscordUserMeta>,
     display_name: &str,
-    tex: Option<&TextureHandle>,
+    texture: Option<&TextureHandle>,
     ring: Color32,
     selected: bool,
 ) -> bool {
     let row_w = ui.available_width().max(120.0);
     let desired = Vec2::new(row_w, 34.0);
-    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
         let fill = if selected {
             theme.select_bg
-        } else if resp.hovered() {
+        } else if response.hovered() {
             theme.bg_card
         } else {
             Color32::TRANSPARENT
@@ -490,18 +491,18 @@ fn draw_sidebar_user_row(
         ui.painter()
             .rect_stroke(rect, CornerRadius::same(8), stroke, StrokeKind::Inside);
 
-        let tag = if prof.is_creator {
+        let tag = if profile.is_creator {
             " [Creator]"
-        } else if dc.is_some_and(|m| m.is_bot) {
+        } else if discord.is_some_and(|meta| meta.is_bot) {
             " [Bot]"
-        } else if prof.is_offended {
+        } else if profile.is_offended {
             " [Grudge]"
         } else {
             ""
         };
         let max_chars = if tag.is_empty() { 16 } else { 10 };
-        let text = format!("{}{tag}", truncate_chars(display_name, max_chars));
-        let fg = if prof.is_offended {
+        let text = format!("{}{tag}", truncateCharacters(display_name, max_chars));
+        let fg = if profile.is_offended {
             theme.warning
         } else if selected {
             theme.accent
@@ -515,17 +516,23 @@ fn draw_sidebar_user_row(
                 .max_rect(inner_rect)
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
-                draw_avatar(ui, tex, display_name, 22.0, ring, theme);
+                drawAvatar(ui, texture, display_name, 22.0, ring, theme);
                 ui.add_space(6.0);
-                ui.label(RichText::new(text).color(fg).font(FontId::proportional(12.0)));
+                ui.label(
+                    RichText::new(text)
+                        .color(fg)
+                        .font(FontId::proportional(12.0)),
+                );
             },
         );
     }
 
-    resp.on_hover_text(display_name).clicked()
+    response.on_hover_text(display_name).clicked()
 }
 
-fn draw_avatar(
+// fn drawAvatar(ui, texture, fallback_name, size, ring_color, theme)
+// └── renders a circular discord avatar image or initial-letter placeholder
+fn drawAvatar(
     ui: &mut Ui,
     texture: Option<&TextureHandle>,
     fallback_name: &str,
@@ -535,11 +542,11 @@ fn draw_avatar(
 ) {
     let radius_u8 = ((size * 0.5).round() as u8).max(4);
     if let Some(tex) = texture {
-        let img = egui::Image::from_texture((tex.id(), Vec2::splat(size)))
+        let image = egui::Image::from_texture((tex.id(), Vec2::splat(size)))
             .corner_radius(CornerRadius::same(radius_u8));
-        let resp = ui.add(img);
+        let response = ui.add(image);
         ui.painter().circle_stroke(
-            resp.rect.center(),
+            response.rect.center(),
             size * 0.5,
             Stroke::new(1.5_f32, ring_color),
         );
@@ -552,7 +559,7 @@ fn draw_avatar(
         let initial: String = fallback_name
             .chars()
             .next()
-            .map(|c| c.to_uppercase().collect())
+            .map(|ch| ch.to_uppercase().collect())
             .unwrap_or_else(|| "?".to_string());
         let galley = ui.painter().layout_no_wrap(
             initial,
@@ -560,7 +567,7 @@ fn draw_avatar(
             theme.accent,
         );
         ui.painter().galley(
-            egui::Pos2::new(
+            Pos2::new(
                 rect.center().x - galley.size().x * 0.5,
                 rect.center().y - galley.size().y * 0.5,
             ),
@@ -570,41 +577,43 @@ fn draw_avatar(
     }
 }
 
-fn resolved_display_name(prof: &UserProfile, dc: Option<&DiscordUserMeta>) -> String {
-    dc.and_then(|m| m.display_name.as_deref())
+fn resolvedDisplayName(profile: &UserProfile, discord: Option<&DiscordUserMeta>) -> String {
+    discord
+        .and_then(|meta| meta.display_name.as_deref())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|text| !text.is_empty())
         .map(ToOwned::to_owned)
-        .unwrap_or_else(|| prof.display_name.clone())
+        .unwrap_or_else(|| profile.display_name.clone())
 }
 
-fn resolved_username(prof: &UserProfile, dc: Option<&DiscordUserMeta>) -> String {
-    dc.and_then(|m| m.username.as_deref())
+fn resolvedUsername(profile: &UserProfile, discord: Option<&DiscordUserMeta>) -> String {
+    discord
+        .and_then(|meta| meta.username.as_deref())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|text| !text.is_empty())
         .map(ToOwned::to_owned)
-        .unwrap_or_else(|| prof.username.clone())
+        .unwrap_or_else(|| profile.username.clone())
 }
 
-fn dc_accent_or(
-    dc: Option<&DiscordUserMeta>,
-    prof: &UserProfile,
+fn discordAccentOr(
+    discord: Option<&DiscordUserMeta>,
+    profile: &UserProfile,
     theme: &ThemePalette,
 ) -> Color32 {
-    if let Some([r, g, b]) = dc.and_then(|m| m.accent_color) {
-        return Color32::from_rgb(r, g, b);
+    if let Some([red, green, blue]) = discord.and_then(|meta| meta.accent_color) {
+        return Color32::from_rgb(red, green, blue);
     }
-    if prof.is_offended {
+    if profile.is_offended {
         theme.warning
-    } else if prof.is_creator {
+    } else if profile.is_creator {
         theme.accent
     } else {
         theme.border
     }
 }
 
-fn build_short_description(prof: &UserProfile, is_bot: bool, traits: &[String]) -> String {
-    let role = if prof.is_creator {
+fn buildShortDescription(profile: &UserProfile, is_bot: bool, traits: &[String]) -> String {
+    let role = if profile.is_creator {
         "Creator & admin of Tahucchi"
     } else if is_bot {
         "Discord AI bot companion"
@@ -615,7 +624,7 @@ fn build_short_description(prof: &UserProfile, is_bot: bool, traits: &[String]) 
     if traits.is_empty() {
         format!(
             "{role} with {} logged message(s). No remembered traits saved yet.",
-            format_num(prof.message_count)
+            formatNumber(profile.message_count)
         )
     } else {
         let preview: Vec<&str> = traits.iter().take(3).map(String::as_str).collect();
@@ -624,9 +633,6 @@ fn build_short_description(prof: &UserProfile, is_bot: bool, traits: &[String]) 
         } else {
             String::new()
         };
-        format!(
-            "{role} • Known for: {}{more}.",
-            preview.join(", ")
-        )
+        format!("{role} • Known for: {}{more}.", preview.join(", "))
     }
 }

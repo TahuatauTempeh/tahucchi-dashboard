@@ -1,19 +1,19 @@
-// --- FILE PURPOSE ---
-// Channel chat history viewer embedded inside the Servers tab.
-// Groups messages by channel, resolves friendly Discord names, and supports live text search.
+// channel chat history viewer embedded inside the servers tab
 
 use crate::app::message::AppMessage;
 use crate::app::state::AppState;
 use crate::domain::ChatRow;
-use crate::ui::format::{format_channel_named, format_ts, truncate_chars};
+use crate::ui::format::{formatChannelNamed, formatTimestamp, truncateCharacters};
 use crate::ui::theme::ThemePalette;
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, ScrollArea,
-    Stroke, TextEdit, Ui,
+    Stroke, TextEdit, Ui, Vec2,
 };
 use std::collections::{BTreeMap, HashSet};
 
-pub fn render_filtered(
+// fn renderFiltered(ui, state, theme, messages, channel_filter)
+// └── renders the channel sidebar and searchable message transcript for one server
+pub(crate) fn renderFiltered(
     ui: &mut Ui,
     state: &mut AppState,
     theme: &ThemePalette,
@@ -21,20 +21,20 @@ pub fn render_filtered(
     channel_filter: Option<&HashSet<String>>,
 ) {
     let mut by_channel: BTreeMap<String, Vec<&ChatRow>> = BTreeMap::new();
-    for msg in &state.snapshot.messages {
+    for message in &state.snapshot.messages {
         if let Some(allowed) = channel_filter {
-            if !allowed.contains(&msg.channel_id) {
+            if !allowed.contains(&message.channel_id) {
                 continue;
             }
         }
         by_channel
-            .entry(msg.channel_id.clone())
+            .entry(message.channel_id.clone())
             .or_default()
-            .push(msg);
+            .push(message);
     }
 
-    if let Some(sel) = &state.selected_channel {
-        if !by_channel.contains_key(sel) {
+    if let Some(selected) = &state.selected_channel {
+        if !by_channel.contains_key(selected) {
             state.selected_channel = by_channel.keys().next().cloned();
         }
     } else {
@@ -49,7 +49,7 @@ pub fn render_filtered(
 
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
-            egui::Vec2::new(sidebar_w, avail_h),
+            Vec2::new(sidebar_w, avail_h),
             Layout::top_down(Align::Min),
             |ui| {
                 Frame::new()
@@ -77,23 +77,26 @@ pub fn render_filtered(
                                                 .color(theme.text_secondary),
                                         );
                                     }
-                                    for (ch_id, list) in &by_channel {
+                                    for (channel_id, list) in &by_channel {
                                         let selected = state.selected_channel.as_deref()
-                                            == Some(ch_id.as_str());
-                                        let full_ch = format_channel_named(
-                                            ch_id,
+                                            == Some(channel_id.as_str());
+                                        let full_name = formatChannelNamed(
+                                            channel_id,
                                             &state.snapshot.channel_names,
                                         );
-                                        let hover_ch = if full_ch == format!("#{ch_id}")
-                                            || ch_id.starts_with("mc:")
-                                            || ch_id == "terminal"
+                                        let hover_text = if full_name == format!("#{channel_id}")
+                                            || channel_id.starts_with("mc:")
+                                            || channel_id == "terminal"
                                         {
-                                            full_ch.clone()
+                                            full_name.clone()
                                         } else {
-                                            format!("{full_ch}  (ID: {ch_id})")
+                                            format!("{full_name}  (ID: {channel_id})")
                                         };
-                                        let label =
-                                            format!("{} ({})", truncate_chars(&full_ch, 16), list.len());
+                                        let label = format!(
+                                            "{} ({})",
+                                            truncateCharacters(&full_name, 16),
+                                            list.len()
+                                        );
                                         let fill = if selected {
                                             theme.select_bg
                                         } else {
@@ -104,16 +107,17 @@ pub fn render_filtered(
                                         } else {
                                             theme.text_primary
                                         };
-                                        let btn = egui::Button::new(RichText::new(label).color(fg))
+                                        let button = egui::Button::new(RichText::new(label).color(fg))
                                             .fill(fill)
                                             .corner_radius(CornerRadius::same(8))
-                                            .min_size(egui::Vec2::new(
+                                            .min_size(Vec2::new(
                                                 ui.available_width().max(120.0),
                                                 28.0,
                                             ));
-                                        let resp = ui.add(btn).on_hover_text(hover_ch);
-                                        if resp.clicked() {
-                                            messages.push(AppMessage::SelectChannel(ch_id.clone()));
+                                        if ui.add(button).on_hover_text(hover_text).clicked() {
+                                            messages.push(AppMessage::SelectChannel(
+                                                channel_id.clone(),
+                                            ));
                                         }
                                     }
                                 });
@@ -125,10 +129,10 @@ pub fn render_filtered(
         ui.add_space(gap);
 
         ui.allocate_ui_with_layout(
-            egui::Vec2::new(feed_w, avail_h),
+            Vec2::new(feed_w, avail_h),
             Layout::top_down(Align::Min),
             |ui| {
-                theme.card_frame().show(ui, |ui| {
+                theme.cardFrame().show(ui, |ui| {
                     ui.set_width(ui.available_width().max(200.0));
                     ui.set_height((avail_h - 28.0).max(200.0));
                     ui.vertical(|ui| {
@@ -136,9 +140,7 @@ pub fn render_filtered(
                             let heading = state
                                 .selected_channel
                                 .as_deref()
-                                .map(|id| {
-                                    format_channel_named(id, &state.snapshot.channel_names)
-                                })
+                                .map(|id| formatChannelNamed(id, &state.snapshot.channel_names))
                                 .unwrap_or_else(|| "Select a channel".to_string());
                             ui.label(
                                 RichText::new(heading)
@@ -146,11 +148,11 @@ pub fn render_filtered(
                                     .strong(),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let search_w = ui.available_width().min(220.0).max(120.0);
+                                let search_width = ui.available_width().min(220.0).max(120.0);
                                 ui.add(
                                     TextEdit::singleline(&mut state.history_search)
                                         .hint_text("Search messages...")
-                                        .desired_width(search_w),
+                                        .desired_width(search_width),
                                 );
                             });
                         });
@@ -161,11 +163,11 @@ pub fn render_filtered(
                             .stick_to_bottom(true)
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width().max(160.0));
-                                if let Some(sel) = &state.selected_channel {
-                                    if let Some(rows) = by_channel.get(sel) {
+                                if let Some(selected) = &state.selected_channel {
+                                    if let Some(rows) = by_channel.get(selected) {
                                         let needle =
                                             state.history_search.trim().to_ascii_lowercase();
-                                        for (idx, row) in rows.iter().enumerate() {
+                                        for (index, row) in rows.iter().enumerate() {
                                             if !needle.is_empty()
                                                 && !row
                                                     .content
@@ -174,7 +176,7 @@ pub fn render_filtered(
                                             {
                                                 continue;
                                             }
-                                            let bg = if idx % 2 == 0 {
+                                            let bg = if index % 2 == 0 {
                                                 theme.bg_subtle
                                             } else {
                                                 theme.zebra_row
@@ -191,23 +193,23 @@ pub fn render_filtered(
                                                         );
                                                         ui.horizontal_wrapped(|ui| {
                                                             let is_bot = row.role == "assistant";
-                                                            let role_lbl = if is_bot {
+                                                            let role_label = if is_bot {
                                                                 "Tahucchi"
                                                             } else {
                                                                 "User"
                                                             };
-                                                            let role_clr = if is_bot {
+                                                            let role_color = if is_bot {
                                                                 theme.accent
                                                             } else {
                                                                 theme.success
                                                             };
                                                             ui.label(
-                                                                RichText::new(role_lbl)
+                                                                RichText::new(role_label)
                                                                     .strong()
-                                                                    .color(role_clr),
+                                                                    .color(role_color),
                                                             );
                                                             ui.label(
-                                                                RichText::new(format_ts(
+                                                                RichText::new(formatTimestamp(
                                                                     row.created_at,
                                                                 ))
                                                                 .font(FontId::proportional(11.0))

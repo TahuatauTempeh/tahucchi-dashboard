@@ -4,27 +4,12 @@ pub mod gif_decoder;
 pub mod image_effects;
 
 pub use gif_decoder::{decodeGifFrames, MascotFrame};
-pub use image_effects::{outlineOnlyRgba, pixelateRgba, removeBackgroundRgba};
+use image_effects::{outlineOnlyRgba, pixelateRgba, removeBackgroundRgba};
 
 use image::ImageFormat;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-
-// temporary snake_case aliases until phase 5 updates all callers
-#[allow(unused_imports)]
-pub use gif_decoder::decodeGifFrames as decode_gif_frames;
-#[allow(unused_imports)]
-pub use image_effects::{
-    outlineOnlyRgba as outline_only_rgba, pixelateRgba as pixelate_rgba,
-    removeBackgroundRgba as remove_background_rgba,
-};
-#[allow(unused_imports)]
-pub use loadDefaultMascotFrames as load_default_mascot_frames;
-#[allow(unused_imports)]
-pub use loadMascotFrames as load_mascot_frames;
-#[allow(unused_imports)]
-pub use pickMascotFileDialog as pick_mascot_file_dialog;
 
 // bundled default dancing gif shown on the overview panel
 const default_dance_gif: &[u8] = include_bytes!("../../../assets/mascot/default_dance.gif");
