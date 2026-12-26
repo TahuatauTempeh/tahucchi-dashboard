@@ -1,123 +1,149 @@
-// --- FILE PURPOSE ---
-// Cargo build script that runs before compiling the app.
-// On Windows builds, it embeds assets/app_icon.ico into the final .exe file.
+// allow camelCase function names and lowercase constants to match project style
+#![allow(non_snake_case, non_upper_case_globals)]
 
+// build script entrypoint
+
+// imports for environment lookup, file writes, paths, and spawning rc.exe
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/* ---------- BUILD SCRIPT ---------- */
-
-// main()
-// └── runs before cargo compiles the app
-// └── on windows it embeds assets/app_icon.ico right into the .exe
+// fn main()
+// └── runs before cargo compiles the app and embeds the windows icon when targeting windows
 fn main() {
     // tell cargo to re-run this script if the icon file changes
     println!("cargo:rerun-if-changed=assets/app_icon.ico");
-    // also re-run if the release version env var changes
+
+    // also re-run if the injected release version env variable changes
     println!("cargo:rerun-if-env-changed=TAHU_RELEASE_VERSION");
 
-    // check if we are building for windows before running rc.exe
+    // only run the windows resource compiler when building for windows
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        // embed the windows .ico resource into the binary
-        embed_windows_icon();
+        // embed assets/app_icon.ico directly into the executable
+        embedWindowsIcon();
     }
 }
 
-/* ---------- WINDOWS ICON ---------- */
+// windows icon embedding
 
-// embed_windows_icon()
-// └── writes a tiny .rc script, compiles it with rc.exe, and links it into the exe
-// └── careful: skips gracefully with a warning if rc.exe isn't installed
-fn embed_windows_icon() {
-    // try to locate rc.exe on this machine
-    let Some(rc_exe) = find_rc_exe() else {
+// fn embedWindowsIcon()
+// └── writes a tiny .rc script, compiles it with rc.exe, and links it into the windows binary
+// └── skips gracefully with a warning if rc.exe is not available
+fn embedWindowsIcon() {
+    // try locating rc.exe on this machine first
+    let Some(resource_compiler_path) = findResourceCompilerExecutable() else {
+        // warn instead of failing the build if the sdk tool is missing
         println!("cargo:warning=rc.exe not found; skipping Windows .exe icon embedding");
         return;
     };
 
     // grab the project root directory from cargo
-    let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") else {
-        return;
-    };
-    // grab cargo's temp build output folder
-    let Ok(out_dir) = env::var("OUT_DIR") else {
+    let Ok(manifest_directory) = env::var("CARGO_MANIFEST_DIR") else {
         return;
     };
 
-    // build the full path to assets/app_icon.ico and make sure it exists
-    let ico_path = Path::new(&manifest_dir).join("assets").join("app_icon.ico");
-    if !ico_path.is_file() {
+    // grab cargo's temporary build output directory
+    let Ok(output_directory) = env::var("OUT_DIR") else {
+        return;
+    };
+
+    // build the full path to the windows icon file
+    let icon_path = Path::new(&manifest_directory)
+        .join("assets")
+        .join("app_icon.ico");
+
+    // bail out quietly with a warning if the icon file is missing
+    if !icon_path.is_file() {
         println!("cargo:warning=assets/app_icon.ico missing; skipping Windows icon");
         return;
     }
 
-    // set up output paths for the generated .rc script and compiled .res file
-    let out_path = PathBuf::from(out_dir);
-    let rc_path = out_path.join("app_icon.rc");
-    let res_path = out_path.join("app_icon.res");
+    // prepare output paths for the generated .rc script and compiled .res binary
+    let output_path_buf = PathBuf::from(output_directory);
+    let resource_script_path = output_path_buf.join("app_icon.rc");
+    let resource_binary_path = output_path_buf.join("app_icon.res");
 
-    // swap backslashes for forward slashes so rc.exe doesn't treat them as escapes
-    let escaped_ico = ico_path.to_string_lossy().replace('\\', "/");
-    // this one line tells windows to use our file as icon id 1
-    let rc_contents = format!("1 ICON \"{escaped_ico}\"\n");
-    if fs::write(&rc_path, rc_contents).is_err() {
+    // replace backslashes with forward slashes so rc.exe does not parse them as escapes
+    let escaped_icon_path = icon_path.to_string_lossy().replace('\\', "/");
+
+    // write the single line that assigns our icon file to resource id 1
+    let resource_script_contents = format!("1 ICON \"{escaped_icon_path}\"\n");
+
+    // stop early if writing the temporary .rc file fails
+    if fs::write(&resource_script_path, resource_script_contents).is_err() {
         return;
     }
 
-    // run rc.exe quietly to turn app_icon.rc into app_icon.res
-    let status = Command::new(rc_exe)
+    // invoke rc.exe silently to compile the .rc file into a .res file
+    let compiler_status = Command::new(resource_compiler_path)
         .arg("/nologo")
         .arg("/fo")
-        .arg(&res_path)
-        .arg(&rc_path)
+        .arg(&resource_binary_path)
+        .arg(&resource_script_path)
         .status();
 
-    // if rc.exe worked and created the file, tell the linker to attach it
-    if matches!(status, Ok(s) if s.success()) && res_path.is_file() {
-        println!("cargo:rustc-link-arg-bins={}", res_path.display());
+    // attach the compiled resource to the binary when rc.exe succeeds
+    if matches!(compiler_status, Ok(exit_status) if exit_status.success())
+        && resource_binary_path.is_file()
+    {
+        // pass the .res file to the linker
+        println!(
+            "cargo:rustc-link-arg-bins={}",
+            resource_binary_path.display()
+        );
     } else {
+        // warn rather than breaking the build on linker mismatch
         println!("cargo:warning=rc.exe failed; skipping Windows .exe icon embedding");
     }
 }
 
-// find_rc_exe() -> Option<PathBuf>
-// └── looks for rc.exe in PATH first, then checks the newest Windows SDK folder
-fn find_rc_exe() -> Option<PathBuf> {
-    // check every folder in PATH first
-    if let Some(path_env) = env::var_os("PATH") {
-        for dir in env::split_paths(&path_env) {
-            let candidate = dir.join("rc.exe");
-            // return the first match we find
-            if candidate.is_file() {
-                return Some(candidate);
+// fn findResourceCompilerExecutable() -> Option<PathBuf>
+// └── searches path first, then scans the newest installed windows 10/11 sdk directory
+fn findResourceCompilerExecutable() -> Option<PathBuf> {
+    // check every directory listed in the path environment variable
+    if let Some(path_environment) = env::var_os("PATH") {
+        // split path using os-appropriate separator
+        for directory in env::split_paths(&path_environment) {
+            // build the candidate executable path inside this folder
+            let candidate_path = directory.join("rc.exe");
+
+            // return immediately when found
+            if candidate_path.is_file() {
+                return Some(candidate_path);
             }
         }
     }
 
-    // fallback: look inside the standard windows kits folder
-    let kits_bin = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
-    let entries = fs::read_dir(kits_bin).ok()?;
-    // collect all version subfolders
-    let mut versions: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|item| item.path()))
-        .filter(|p| p.is_dir())
+    // fall back to the default windows kits sdk folder
+    let windows_kits_bin = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+
+    // read the version subdirectories inside windows kits
+    let directory_entries = fs::read_dir(windows_kits_bin).ok()?;
+
+    // collect only subdirectory paths representing sdk versions
+    let mut sdk_versions: Vec<PathBuf> = directory_entries
+        .filter_map(|entry| entry.ok().map(|item| item.path()))
+        .filter(|path| path.is_dir())
         .collect();
-    // sort and reverse so we try the newest sdk version first
-    versions.sort();
-    versions.reverse();
 
-    // walk each sdk version and check the cpu arch subfolders
-    for ver_dir in versions {
-        for arch in ["x64", "x86", "arm64"] {
-            let candidate = ver_dir.join(arch).join("rc.exe");
-            if candidate.is_file() {
-                return Some(candidate);
+    // sort descending so we pick the newest sdk version first
+    sdk_versions.sort();
+    sdk_versions.reverse();
+
+    // check each version folder across supported cpu architectures
+    for version_directory in sdk_versions {
+        for architecture in ["x64", "x86", "arm64"] {
+            // construct the expected path to rc.exe
+            let candidate_path = version_directory.join(architecture).join("rc.exe");
+
+            // return the first rc.exe that exists on disk
+            if candidate_path.is_file() {
+                return Some(candidate_path);
             }
         }
     }
 
-    // nothing found anywhere
+    // no rc.exe found on this machine
     None
 }
