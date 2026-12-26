@@ -1,97 +1,116 @@
-// --- FILE PURPOSE ---
-// Custom font loader for egui.
-// Loads Monocraft as the primary UI/monospace font when available and attaches a system CJK
-// fallback font so Japanese/Chinese/Korean text renders cleanly.
+// custom font installation
 
+// imports for egui font definitions and cross-platform font paths
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 use std::path::PathBuf;
 
-/* ---------- FONT INSTALLATION ---------- */
+// fn installFonts(context: &egui::Context)
+// └── loads monocraft as primary ui/monospace font and attaches a system cjk fallback
+// └── without the cjk fallback, japanese usernames render as missing-glyph boxes
+pub fn installFonts(context: &egui::Context) {
+    // try loading monocraft and a cjk fallback font from disk
+    let monocraft_bytes = findMonocraftBytes();
+    let cjk_fallback_bytes = findCjkFallbackBytes();
 
-// install_fonts(ctx)
-// └── loads monocraft as the main font (if installed) and adds a system cjk fallback
-// └── without the cjk fallback, japanese usernames would show up as empty boxes
-pub fn install_fonts(ctx: &egui::Context) {
-    // try reading monocraft and a cjk font from the user's system folders
-    let monocraft = find_monocraft_bytes();
-    let cjk = find_cjk_fallback_bytes();
-
-    // if neither was found, just keep egui's built-in font
-    if monocraft.is_none() && cjk.is_none() {
+    // keep egui's built-in font untouched when neither custom font is found
+    if monocraft_bytes.is_none() && cjk_fallback_bytes.is_none() {
         return;
     }
 
-    // start from egui's default font definitions so we don't lose fallback symbols
-    let mut defs = FontDefinitions::default();
+    // start from egui defaults so built-in symbols remain available
+    let mut font_definitions = FontDefinitions::default();
 
-    // register monocraft at position 0 (highest priority) for both ui and monospace text
-    if let Some(bytes) = monocraft {
+    // insert monocraft at index 0 so it takes top priority
+    if let Some(bytes) = monocraft_bytes {
+        // wrap raw font bytes for egui
         let mut font_data = FontData::from_owned(bytes);
+        // always select face 0 inside .ttc font collections
         font_data.index = 0;
-        defs.font_data
+
+        // store monocraft in the font map
+        font_definitions
+            .font_data
             .insert("Monocraft".to_owned(), font_data.into());
 
-        if let Some(fam) = defs.families.get_mut(&FontFamily::Proportional) {
-            fam.insert(0, "Monocraft".to_owned());
+        // prioritize monocraft for proportional ui text
+        if let Some(family) = font_definitions.families.get_mut(&FontFamily::Proportional) {
+            family.insert(0, "Monocraft".to_owned());
         }
-        if let Some(fam) = defs.families.get_mut(&FontFamily::Monospace) {
-            fam.insert(0, "Monocraft".to_owned());
+
+        // prioritize monocraft for monospace text as well
+        if let Some(family) = font_definitions.families.get_mut(&FontFamily::Monospace) {
+            family.insert(0, "Monocraft".to_owned());
         }
     }
 
-    // push the cjk font to the end so latin stays monocraft and japanese falls back cleanly
-    if let Some(bytes) = cjk {
+    // append the cjk fallback font at the end so latin stays monocraft
+    if let Some(bytes) = cjk_fallback_bytes {
+        // wrap raw cjk font bytes for egui
         let mut font_data = FontData::from_owned(bytes);
+        // select the primary face inside the font collection
         font_data.index = 0;
-        defs.font_data
+
+        // store the cjk font in the font map
+        font_definitions
+            .font_data
             .insert("SystemCJK".to_owned(), font_data.into());
 
-        if let Some(fam) = defs.families.get_mut(&FontFamily::Proportional) {
-            fam.push("SystemCJK".to_owned());
+        // attach fallback to proportional text
+        if let Some(family) = font_definitions.families.get_mut(&FontFamily::Proportional) {
+            family.push("SystemCJK".to_owned());
         }
-        if let Some(fam) = defs.families.get_mut(&FontFamily::Monospace) {
-            fam.push("SystemCJK".to_owned());
+
+        // attach fallback to monospace text
+        if let Some(family) = font_definitions.families.get_mut(&FontFamily::Monospace) {
+            family.push("SystemCJK".to_owned());
         }
     }
 
-    // apply the updated font table to egui
-    ctx.set_fonts(defs);
+    // register the completed font setup with egui
+    context.set_fonts(font_definitions);
 }
 
-/* ---------- FONT FILE LOOKUP ---------- */
+// system font lookup
 
-// find_monocraft_bytes() -> Option<Vec<u8>>
-// └── checks common macos, linux, and windows font directories for Monocraft
-fn find_monocraft_bytes() -> Option<Vec<u8>> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    // check the current user's personal font folders first
-    if let Ok(home) = std::env::var("HOME") {
-        dirs.push(PathBuf::from(&home).join("Library/Fonts"));
-        dirs.push(PathBuf::from(&home).join(".local/share/fonts"));
+// fn findMonocraftBytes() -> Option<Vec<u8>>
+// └── searches user and system font folders across macos, linux, and windows for monocraft
+fn findMonocraftBytes() -> Option<Vec<u8>> {
+    // collect candidate font directories
+    let mut font_directories: Vec<PathBuf> = Vec::new();
+
+    // check user-level font folders first when home is set
+    if let Ok(home_directory) = std::env::var("HOME") {
+        font_directories.push(PathBuf::from(&home_directory).join("Library/Fonts"));
+        font_directories.push(PathBuf::from(&home_directory).join(".local/share/fonts"));
     }
-    // then check system-wide font folders
-    dirs.push(PathBuf::from("/Library/Fonts"));
-    dirs.push(PathBuf::from("/System/Library/Fonts/Supplemental"));
-    dirs.push(PathBuf::from("C:\\Windows\\Fonts"));
 
-    // try ttc, ttf, and otf extensions in each folder
-    for dir in dirs {
-        for filename in ["Monocraft.ttc", "Monocraft.ttf", "Monocraft.otf"] {
-            let path = dir.join(filename);
-            if path.is_file() {
-                if let Ok(bytes) = std::fs::read(&path) {
+    // then check standard system-wide font locations
+    font_directories.push(PathBuf::from("/Library/Fonts"));
+    font_directories.push(PathBuf::from("/System/Library/Fonts/Supplemental"));
+    font_directories.push(PathBuf::from("C:\\Windows\\Fonts"));
+
+    // try common font file extensions inside each folder
+    for directory in font_directories {
+        for file_name in ["Monocraft.ttc", "Monocraft.ttf", "Monocraft.otf"] {
+            let font_path = directory.join(file_name);
+            // return raw bytes from the first readable match
+            if font_path.is_file() {
+                if let Ok(bytes) = std::fs::read(&font_path) {
                     return Some(bytes);
                 }
             }
         }
     }
+
+    // monocraft is not installed on this system
     None
 }
 
-// find_cjk_fallback_bytes() -> Option<Vec<u8>>
-// └── picks the first available system font that supports japanese/cjk glyphs
-fn find_cjk_fallback_bytes() -> Option<Vec<u8>> {
-    let candidates = [
+// fn findCjkFallbackBytes() -> Option<Vec<u8>>
+// └── picks the first available system font containing japanese/cjk glyphs
+fn findCjkFallbackBytes() -> Option<Vec<u8>> {
+    // known cjk font paths across macos, windows, and linux
+    let candidate_paths = [
         "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/AppleSDGothicNeo.ttc",
@@ -102,14 +121,16 @@ fn find_cjk_fallback_bytes() -> Option<Vec<u8>> {
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
     ];
 
-    // return the raw bytes of the first file that exists and reads cleanly
-    for raw in candidates {
-        let path = PathBuf::from(raw);
-        if path.is_file() {
-            if let Ok(bytes) = std::fs::read(&path) {
+    // return the first candidate file that exists and reads cleanly
+    for raw_path in candidate_paths {
+        let font_path = PathBuf::from(raw_path);
+        if font_path.is_file() {
+            if let Ok(bytes) = std::fs::read(&font_path) {
                 return Some(bytes);
             }
         }
     }
+
+    // no cjk fallback font found
     None
 }

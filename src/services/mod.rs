@@ -1,12 +1,10 @@
-// --- FILE PURPOSE ---
-// Services layer entrypoint.
-// Exports all infrastructure modules (database, Discord API, LLM chat, config, audio, mascot, GitHub, bot runner).
+// service layer exports grouped by responsibility
 
-pub mod chat_service;
-pub mod config_service;
-pub mod db_repository;
-pub mod discord_api;
-pub mod github_service;
-pub mod mascot_service;
-pub mod music_service;
-pub mod process_service;
+pub mod audio;
+pub mod chat;
+pub mod config;
+pub mod database;
+pub mod discord;
+pub mod github;
+pub mod mascot;
+pub mod process;

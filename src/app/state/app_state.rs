@@ -1,0 +1,240 @@
+// central mvu model storing cached snapshots, ui toggles, textures, and timers
+
+use crate::app::state::chat_state::ChatUiEntry;
+use crate::app::state::navigation_types::{
+    CustomizeSection, OverviewPopup, Route, ServerSubView, UpdateState, UsageRange,
+};
+use crate::app::state::notification_state::{
+    NotificationAction, NotificationItem, NotificationKind,
+};
+use crate::domain::DbSnapshot;
+use crate::services::config::{findEnvValue, AppConfig, EnvLine};
+use crate::services::mascot::MascotFrame;
+use eframe::egui;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+// central application state passed to every ui view
+pub struct AppState {
+    pub config: AppConfig,
+    pub active_route: Route,
+    pub snapshot: DbSnapshot,
+
+    // customize and settings view state
+    pub customize_section: CustomizeSection,
+    pub settings_expanded: HashSet<String>,
+    pub env_lines: Vec<EnvLine>,
+    pub show_secrets: bool,
+    pub budget_input: String,
+    pub dir_input: String,
+    pub new_env_key: String,
+    pub new_env_val: String,
+
+    // usage graph controls
+    pub usage_range: UsageRange,
+    pub usage_custom_days_input: String,
+
+    // help modal, music drawer, and mascot companion state
+    pub show_help_modal: bool,
+    pub music_drawer_open: bool,
+    pub dialog_busy: bool,
+    pub logo_texture: Option<egui::TextureHandle>,
+    pub mascot_frames: Vec<MascotFrame>,
+    pub mascot_textures: Vec<egui::TextureHandle>,
+    pub mascot_frame_idx: usize,
+    pub mascot_last_frame_at: Instant,
+    pub mascot_error: Option<String>,
+
+    // updater and bug report form state
+    pub update_status: UpdateState,
+    pub bug_title: String,
+    pub bug_details: String,
+    pub bug_include_diag: bool,
+
+    // unified servers view state
+    pub selected_server_id: Option<String>,
+    pub server_sub_view: ServerSubView,
+    pub selected_channel: Option<String>,
+    pub history_search: String,
+    pub selected_user_id: Option<String>,
+    pub new_trait_input: String,
+    pub traits_expanded: bool,
+    pub avatar_textures: HashMap<String, egui::TextureHandle>,
+    pub guild_icon_textures: HashMap<String, egui::TextureHandle>,
+
+    // radial navigation and direct chats view state
+    pub radial_nav_open: bool,
+    pub radial_anim: f32,
+    pub bot_avatar_texture: Option<egui::TextureHandle>,
+    pub chat_rail_open: bool,
+    pub chat_input: String,
+    pub chat_busy: bool,
+    pub chat_history_nav: Vec<String>,
+    pub chat_history_idx: usize,
+    pub chat_local_entries: Vec<ChatUiEntry>,
+    pub chat_session_tokens: i64,
+
+    // startup wispbyte sync gate state
+    pub startup_sync_pending: bool,
+    pub startup_sync_started_at: Instant,
+    pub startup_sync_error: Option<String>,
+    pub startup_sync_fade: f32,
+    pub sync_fallback_avatar: Option<egui::TextureHandle>,
+
+    // notification center and swipeable top toast state
+    pub notifications: Vec<NotificationItem>,
+    pub next_notification_id: u64,
+    pub show_notifications_popup: bool,
+    pub notified_update_tag: Option<String>,
+    pub last_db_error_notified: Option<String>,
+
+    // overview live2d hero and popup dock state
+    pub overview_popup: Option<OverviewPopup>,
+    pub live2d_textures: Vec<egui::TextureHandle>,
+    pub live2d_frame_delays_ms: Vec<u64>,
+    pub live2d_frame_idx: usize,
+    pub live2d_last_frame_at: Instant,
+    pub live2d_look: [f32; 2],
+    pub live2d_poke_amp: f32,
+    pub live2d_poke_streak: u8,
+    pub live2d_last_poke_at: Option<Instant>,
+    pub live2d_annoyed_until: Option<Instant>,
+    pub live2d_speech_idx: usize,
+    pub live2d_sparks: Vec<[f32; 5]>,
+    pub auto_scroll_logs: bool,
+    pub status_banner: Option<(bool, String, Instant)>,
+    pub last_refresh: Instant,
+}
+
+impl AppState {
+    // fn new(config: AppConfig, env_lines: Vec<EnvLine>)
+    // └── initializes application state from saved config and parsed .env lines
+    pub fn new(config: AppConfig, env_lines: Vec<EnvLine>) -> Self {
+        let budget_input = config.daily_token_budget.to_string();
+        let dir_input = config.tahucchi_dir.clone();
+        let initial_route = Route::from_name(&config.default_tab);
+
+        // show the startup sync loading gate whenever a cloud database url is configured
+        let startup_sync_pending = findEnvValue(&env_lines, "DATABASE_URL").is_some();
+
+        Self {
+            config,
+            active_route: initial_route,
+            snapshot: DbSnapshot::default(),
+            customize_section: CustomizeSection::Mood,
+            settings_expanded: HashSet::new(),
+            env_lines,
+            show_secrets: false,
+            budget_input,
+            dir_input,
+            new_env_key: String::new(),
+            new_env_val: String::new(),
+            usage_range: UsageRange::Days7,
+            usage_custom_days_input: "7".to_string(),
+            show_help_modal: false,
+            music_drawer_open: false,
+            dialog_busy: false,
+            logo_texture: None,
+            mascot_frames: Vec::new(),
+            mascot_textures: Vec::new(),
+            mascot_frame_idx: 0,
+            mascot_last_frame_at: Instant::now(),
+            mascot_error: None,
+            update_status: UpdateState::Idle,
+            bug_title: String::new(),
+            bug_details: String::new(),
+            bug_include_diag: true,
+            selected_server_id: None,
+            server_sub_view: ServerSubView::History,
+            selected_channel: None,
+            history_search: String::new(),
+            selected_user_id: None,
+            new_trait_input: String::new(),
+            traits_expanded: false,
+            avatar_textures: HashMap::new(),
+            guild_icon_textures: HashMap::new(),
+            auto_scroll_logs: true,
+            radial_nav_open: false,
+            radial_anim: 0.0,
+            bot_avatar_texture: None,
+            chat_rail_open: false,
+            chat_input: String::new(),
+            chat_busy: false,
+            chat_history_nav: Vec::new(),
+            chat_history_idx: 0,
+            chat_local_entries: Vec::new(),
+            chat_session_tokens: 0,
+            startup_sync_pending,
+            startup_sync_started_at: Instant::now(),
+            startup_sync_error: None,
+            startup_sync_fade: if startup_sync_pending { 1.0 } else { 0.0 },
+            sync_fallback_avatar: None,
+            notifications: Vec::new(),
+            next_notification_id: 1,
+            show_notifications_popup: false,
+            notified_update_tag: None,
+            last_db_error_notified: None,
+            overview_popup: None,
+            live2d_textures: Vec::new(),
+            live2d_frame_delays_ms: Vec::new(),
+            live2d_frame_idx: 0,
+            live2d_last_frame_at: Instant::now(),
+            live2d_look: [0.0, 0.0],
+            live2d_poke_amp: 0.0,
+            live2d_poke_streak: 0,
+            live2d_last_poke_at: None,
+            live2d_annoyed_until: None,
+            live2d_speech_idx: 0,
+            live2d_sparks: Vec::new(),
+            status_banner: None,
+            last_refresh: Instant::now(),
+        }
+    }
+
+    // fn set_status(&mut self, ok: bool, message: impl Into<String>)
+    // └── sets a short-lived status banner message shown in the ui
+    pub fn set_status(&mut self, ok: bool, message: impl Into<String>) {
+        self.status_banner = Some((ok, message.into(), Instant::now()));
+    }
+
+    // fn push_notification(&mut self, kind, title, body, action)
+    // └── prepends a new notification capped at 40 items and triggers its top toast
+    pub fn push_notification(
+        &mut self,
+        kind: NotificationKind,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        action: NotificationAction,
+    ) {
+        let id = self.next_notification_id;
+        self.next_notification_id = self.next_notification_id.wrapping_add(1).max(1);
+        let timestamp = chrono::Local::now().format("%H:%M").to_string();
+
+        self.notifications.insert(
+            0,
+            NotificationItem {
+                id,
+                kind,
+                title: title.into(),
+                body: body.into(),
+                timestamp,
+                read: false,
+                action,
+                toast_shown_at: Instant::now(),
+                toast_dismissed: false,
+                toast_drag_x: 0.0,
+            },
+        );
+
+        // trim oldest entries so memory stays bounded
+        if self.notifications.len() > 40 {
+            self.notifications.truncate(40);
+        }
+    }
+
+    // fn unread_notification_count(&self)
+    // └── counts how many saved notifications have not been read yet
+    pub fn unread_notification_count(&self) -> usize {
+        self.notifications.iter().filter(|item| !item.read).count()
+    }
+}
