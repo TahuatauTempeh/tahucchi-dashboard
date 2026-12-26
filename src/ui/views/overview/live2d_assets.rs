@@ -15,6 +15,12 @@ pub(crate) const live2d_voice_clips: &[&[u8]] = &[
     include_bytes!("../../../../assets/voices/line_3.m4a"),
     include_bytes!("../../../../assets/voices/line_4.m4a"),
     include_bytes!("../../../../assets/voices/line_5.m4a"),
+    include_bytes!("../../../../assets/voices/line_6.m4a"),
+    include_bytes!("../../../../assets/voices/line_7.m4a"),
+    include_bytes!("../../../../assets/voices/line_8.m4a"),
+    include_bytes!("../../../../assets/voices/line_9.m4a"),
+    include_bytes!("../../../../assets/voices/line_10.m4a"),
+    include_bytes!("../../../../assets/voices/line_11.m4a"),
 ];
 
 // english dialogue lines shown above the live2d portrait when poked
@@ -25,4 +31,16 @@ pub(crate) const live2d_speeches: &[&str] = &[
     "Hmph... do you really have nothing better to do?",
     "Tch... poke me again and I'm ignoring you.",
     "Ngh... you're annoying, you know that?",
+    "...Mm? What is it?",
+    "*yawn* ...I'm sleepy, you know.",
+    "Eh...? I'm not bored or anything.",
+    "Jeez... you're persistent.",
+    "Hey... give it a rest already.",
+    "*sigh* ...You really are a handful.",
 ];
+
+// speech indices used for calm pokes
+pub(crate) const calm_speech_indices: &[usize] = &[0, 1, 2, 6, 7, 8];
+
+// speech indices used when tahucchi is annoyed from rapid poking
+pub(crate) const annoyed_speech_indices: &[usize] = &[3, 4, 5, 9, 10, 11];
