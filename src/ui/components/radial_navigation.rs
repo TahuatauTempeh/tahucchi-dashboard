@@ -53,10 +53,9 @@ pub fn renderRadialNav(
     // expanded semi-circle wheel, directional wedge, and fanned tab pills
     if anim > 0.02 {
         let angles_deg: [f32; 5] = [-56.0, -28.0, 0.0, 28.0, 56.0];
-        let icons: [&str; 5] = ["[O]", "[C]", "[*]", "[#]", "[%]"];
         let outer_radius = 228.0 * anim;
         let inner_radius = 44.0;
-        let item_radius = 148.0 * anim;
+        let item_radius = 134.0 * anim;
 
         let pointed_index: Option<usize> = if state.radial_nav_open {
             ctx.pointer_hover_pos().and_then(|pointer| {
@@ -185,16 +184,21 @@ pub fn renderRadialNav(
                     }
                 }
 
-                // fanned route pill buttons
+                // fanned route pill buttons rotated along each section ray
+                if pointed_index.is_some() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
                 let active_nav = state.active_route.nav_index();
-                let mut item_clicked = None;
                 for (index, degrees) in angles_deg.iter().enumerate() {
                     let radians = degrees.to_radians();
                     let cx = hub.x + radians.cos() * item_radius;
                     let cy = hub.y + radians.sin() * item_radius;
+                    let pill_center = Pos2::new(cx, cy);
                     let is_active = active_nav == Some(index);
                     let is_pointed = pointed_index == Some(index);
-                    let label = format!("{} {}", icons[index], Route::route_labels[index]);
+
+                    // plain label without icon bracket prefixes
+                    let label = Route::route_labels[index].to_owned();
                     let fg = if is_active {
                         Color32::WHITE
                     } else {
@@ -202,8 +206,8 @@ pub fn renderRadialNav(
                     };
                     let font_size = if is_pointed { 12.0 } else { 11.0 };
                     let galley = painter.layout_no_wrap(label, FontId::proportional(font_size), fg);
-                    let pill_size = Vec2::new(galley.size().x + 20.0, 28.0);
-                    let pill_rect = Rect::from_center_size(Pos2::new(cx, cy), pill_size);
+                    let pill_width = galley.size().x + 22.0;
+                    let pill_height = 28.0;
 
                     let fill = if is_active {
                         theme.accent.gamma_multiply(anim)
@@ -217,32 +221,39 @@ pub fn renderRadialNav(
                     } else {
                         Stroke::new(1.0_f32, theme.border.gamma_multiply(anim))
                     };
-                    if is_pointed {
-                        painter.rect_filled(
-                            pill_rect.expand(3.0),
-                            CornerRadius::same(16),
-                            theme.accent.gamma_multiply(0.18 * anim),
-                        );
-                    }
-                    painter.rect_filled(pill_rect, CornerRadius::same(14), fill);
-                    painter.rect_stroke(pill_rect, CornerRadius::same(14), border, StrokeKind::Inside);
-                    painter.galley(
-                        Pos2::new(
-                            pill_rect.center().x - galley.size().x * 0.5,
-                            pill_rect.center().y - galley.size().y * 0.5,
-                        ),
-                        galley,
-                        fg.gamma_multiply(anim),
-                    );
 
-                    let response = ui.interact(
-                        pill_rect,
-                        egui::Id::new(("radial_tab_pill", index)),
-                        Sense::click(),
-                    );
-                    if response.clicked() {
-                        item_clicked = Some(index);
+                    // subtle outer glow halo on the hovered tilted pill
+                    if is_pointed {
+                        let glow_points = buildRotatedPillPoints(
+                            pill_center,
+                            pill_width + 6.0,
+                            pill_height + 6.0,
+                            radians,
+                        );
+                        painter.add(egui::Shape::convex_polygon(
+                            glow_points,
+                            theme.accent.gamma_multiply(0.18 * anim),
+                            Stroke::NONE,
+                        ));
                     }
+
+                    // draw rotated rounded capsule background and border
+                    let pill_points =
+                        buildRotatedPillPoints(pill_center, pill_width, pill_height, radians);
+                    painter.add(egui::Shape::convex_polygon(pill_points, fill, border));
+
+                    // rotate label text around its center to align with the radial ray
+                    let (sin_a, cos_a) = radians.sin_cos();
+                    let galley_width = galley.size().x;
+                    let galley_height = galley.size().y;
+                    let text_pos = Pos2::new(
+                        cx - (galley_width * 0.5 * cos_a - galley_height * 0.5 * sin_a),
+                        cy - (galley_width * 0.5 * sin_a + galley_height * 0.5 * cos_a),
+                    );
+                    let text_shape =
+                        egui::epaint::TextShape::new(text_pos, galley, fg.gamma_multiply(anim))
+                            .with_angle(radians);
+                    painter.add(egui::Shape::Text(text_shape));
                 }
 
                 // close hub semi-circle replacing the docked trigger while open
@@ -284,10 +295,7 @@ pub fn renderRadialNav(
                     Sense::click(),
                 );
 
-                if let Some(index) = item_clicked {
-                    messages.push(AppMessage::Navigate(Route::from_index(index)));
-                    messages.push(AppMessage::CloseRadialNav);
-                } else if hub_response.on_hover_text("Close navigation").clicked() {
+                if hub_response.on_hover_text("Close navigation").clicked() {
                     messages.push(AppMessage::CloseRadialNav);
                 } else if arc_response.clicked() {
                     if let Some(pidx) = pointed_index {
@@ -381,4 +389,47 @@ pub fn renderRadialNav(
                 }
             });
     }
+}
+
+// fn buildRotatedPillPoints(center, width, height, angle) -> Vec<Pos2>
+// └── generates a convex rounded-capsule polygon centered at center and rotated by angle radians
+fn buildRotatedPillPoints(center: Pos2, width: f32, height: f32, angle: f32) -> Vec<Pos2> {
+    // compute capsule radius and straight half-span between the two endcap centers
+    let radius = height * 0.5;
+    let half_span = (width * 0.5 - radius).max(0.0);
+    let (sin_a, cos_a) = angle.sin_cos();
+
+    // number of segments sampled along each semicircular endcap
+    let cap_segments = 10_usize;
+    let mut points = Vec::with_capacity((cap_segments + 1) * 2);
+
+    // helper that rotates a local pill-space point into screen coordinates
+    let to_world = |local_x: f32, local_y: f32| -> Pos2 {
+        Pos2::new(
+            center.x + local_x * cos_a - local_y * sin_a,
+            center.y + local_x * sin_a + local_y * cos_a,
+        )
+    };
+
+    // sample the right semicircular endcap from -90 deg to +90 deg
+    for step in 0..=cap_segments {
+        let theta = -std::f32::consts::FRAC_PI_2
+            + std::f32::consts::PI * (step as f32 / cap_segments as f32);
+        points.push(to_world(
+            half_span + theta.cos() * radius,
+            theta.sin() * radius,
+        ));
+    }
+
+    // sample the left semicircular endcap from +90 deg to +270 deg
+    for step in 0..=cap_segments {
+        let theta = std::f32::consts::FRAC_PI_2
+            + std::f32::consts::PI * (step as f32 / cap_segments as f32);
+        points.push(to_world(
+            -half_span + theta.cos() * radius,
+            theta.sin() * radius,
+        ));
+    }
+
+    points
 }
