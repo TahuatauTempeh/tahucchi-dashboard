@@ -3,9 +3,10 @@
 // pixel-art 100x50 animated live2d portrait gif
 pub(crate) const live2d_portrait_gif: &[u8] = include_bytes!("../../../../assets/tahucchi_live2d.gif");
 
-// poke and annoyed tap sound effects
-pub(crate) const live2d_poke_sfx: &[u8] = include_bytes!("../../../../assets/sfx/poke.wav");
-pub(crate) const live2d_annoyed_sfx: &[u8] = include_bytes!("../../../../assets/sfx/annoyed.wav");
+// poke, annoyed, and ui click sound effects (all lightweight ogg opus)
+pub(crate) const live2d_poke_sfx: &[u8] = include_bytes!("../../../../assets/sfx/poke.ogg");
+pub(crate) const live2d_annoyed_sfx: &[u8] = include_bytes!("../../../../assets/sfx/annoyed.ogg");
+pub(crate) const ui_click_sfx: &[u8] = include_bytes!("../../../../assets/sfx/ui_click.ogg");
 
 // bundled japanese kuudere voice reaction clips paired with live2d_speeches
 pub(crate) const live2d_voice_clips: &[&[u8]] = &[

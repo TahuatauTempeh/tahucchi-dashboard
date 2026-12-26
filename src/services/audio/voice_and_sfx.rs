@@ -9,7 +9,8 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 // lightweight player for bundled dialogue voice lines running separately from bgm
 pub struct DialogueVoicePlayer {
@@ -133,14 +134,84 @@ fn spawnLiveVoiceProcess(path: &Path, gain: f32) -> std::io::Result<Child> {
     }
 }
 
+// persistent macos sfx daemon so ogg opus clips play natively with low latency
+#[cfg(target_os = "macos")]
+fn macosSfxDaemon() -> &'static Mutex<Option<(Child, ChildStdin)>> {
+    static daemon: OnceLock<Mutex<Option<(Child, ChildStdin)>>> = OnceLock::new();
+    daemon.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(target_os = "macos")]
+fn playSfxViaMacosDaemon(path: &Path, gain: f32) {
+    let script = r#"
+ObjC.import("AVFoundation");
+ObjC.import("Foundation");
+var stdin = $.NSFileHandle.fileHandleWithStandardInput;
+var pool = [];
+var buf = "";
+while (true) {
+    var data = stdin.availableData;
+    if (data.length === 0) break;
+    buf += $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js;
+    var lines = buf.split("\n");
+    buf = lines.pop();
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (!line) continue;
+        var sp1 = line.indexOf(" ");
+        var sp2 = line.indexOf(" ", sp1 + 1);
+        if (sp1 < 0 || sp2 < 0) continue;
+        var cmd = line.slice(0, sp1);
+        if (cmd !== "play") continue;
+        var vol = parseFloat(line.slice(sp1 + 1, sp2));
+        var pth = line.slice(sp2 + 1);
+        var url = $.NSURL.fileURLWithPath(pth);
+        var player = $.AVAudioPlayer.alloc.initWithContentsOfURLError(url, null);
+        if (player && !player.isNil()) {
+            player.volume = Math.max(0, Math.min(1, isNaN(vol) ? 0.5 : vol));
+            player.prepareToPlay;
+            player.play;
+            pool.push(player);
+            if (pool.length > 8) pool.shift();
+        }
+    }
+}
+"#;
+    let Ok(mut guard) = macosSfxDaemon().lock() else {
+        return;
+    };
+    let alive = match guard.as_mut() {
+        Some((child, _)) => matches!(child.try_wait(), Ok(None)),
+        None => false,
+    };
+    if !alive {
+        if let Ok(mut child) = Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(stdin) = child.stdin.take() {
+                *guard = Some((child, stdin));
+            }
+        }
+    }
+    if let Some((_, stdin)) = guard.as_mut() {
+        let msg = format!("play {:.3} {}\n", gain.clamp(0.0, 1.0), path.display());
+        let _ = stdin.write_all(msg.as_bytes());
+        let _ = stdin.flush();
+    }
+}
+
 // fn playSfxBytes(clip_name: &str, bytes: &[u8], volume: f32)
-// └── plays a short bundled wav sound effect without interrupting music or voice
+// └── plays a short bundled ogg sound effect without interrupting music or voice
 pub fn playSfxBytes(clip_name: &str, bytes: &[u8], volume: f32) {
     if bytes.is_empty() || volume <= 0.001 {
         return;
     }
 
-    let temp_path = std::env::temp_dir().join(format!("tahu_sfx_{clip_name}.wav"));
+    let temp_path = std::env::temp_dir().join(format!("tahu_sfx_{clip_name}.ogg"));
     let needs_write = match fs::metadata(&temp_path) {
         Ok(meta) => meta.len() != bytes.len() as u64,
         Err(_) => true,
@@ -152,12 +223,7 @@ pub fn playSfxBytes(clip_name: &str, bytes: &[u8], volume: f32) {
     let gain = perceptualGain(volume);
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("afplay")
-            .args(["-v", &format!("{gain:.3}")])
-            .arg(&temp_path)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        playSfxViaMacosDaemon(&temp_path, gain);
     }
     #[cfg(target_os = "windows")]
     {
@@ -221,7 +287,7 @@ impl LoadingAudioPlayer {
         }
         self.stop();
 
-        let temp_path = std::env::temp_dir().join("tahu_loading_loop.m4a");
+        let temp_path = std::env::temp_dir().join("tahu_loading_loop.ogg");
         let needs_write = match fs::metadata(&temp_path) {
             Ok(meta) => meta.len() != bytes.len() as u64,
             Err(_) => true,
@@ -252,6 +318,28 @@ impl LoadingAudioPlayer {
                     }
                 }
             }
+        }
+    }
+
+    // fn fade_out_and_stop(&self)
+    // └── smoothly fades out the loading loop on a helper thread so playback never cuts abruptly
+    pub fn fade_out_and_stop(&self) {
+        let taken = self.child.lock().ok().and_then(|mut guard| guard.take());
+        if let Some((mut child, mut stdin_opt)) = taken {
+            std::thread::spawn(move || {
+                if let Some(mut stdin) = stdin_opt.take() {
+                    let _ = stdin.write_all(b"fadeout\n");
+                    let _ = stdin.flush();
+                }
+                for _ in 0..16 {
+                    if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
         }
     }
 
@@ -316,6 +404,15 @@ while (true) {
         if (line.indexOf("vol ") === 0) {
             var v = parseFloat(line.slice(4));
             if (!isNaN(v)) player.setVolume(Math.max(0, Math.min(1, v)));
+        } else if (line === "fadeout") {
+            var startVol = player.volume;
+            var steps = 28;
+            for (var s = steps - 1; s >= 0; s--) {
+                player.setVolume(startVol * (s / steps));
+                $.NSThread.sleepForTimeInterval(0.032);
+            }
+            player.stop;
+            $.exit(0);
         } else if (line === "quit") {
             player.stop;
             $.exit(0);
@@ -352,6 +449,13 @@ while ($true) {
         if ([double]::TryParse($line.Substring(4), [ref]$v)) {
             $mp.Volume = [Math]::Max(0.0, [Math]::Min(1.0, $v))
         }
+    } elseif ($line -eq "fadeout") {
+        $startVol = $mp.Volume
+        for ($s = 27; $s -ge 0; $s--) {
+            $mp.Volume = $startVol * ($s / 28.0)
+            Start-Sleep -Milliseconds 32
+        }
+        $mp.Stop(); $mp.Close(); break
     } elseif ($line -eq "quit") {
         $mp.Stop(); $mp.Close(); break
     }

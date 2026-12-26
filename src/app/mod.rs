@@ -14,7 +14,10 @@ use crate::ui;
 use crate::ui::components::loading_screen::{loading_loop_audio, transition_reveal_sfx};
 use crate::ui::effects::UiEffects;
 use crate::ui::theme;
-use crate::ui::views::overview::live2d_poke_sfx;
+use crate::ui::views::overview::{live2d_poke_sfx, ui_click_sfx};
+
+// softer relative gain multiplier for startup loading screen music
+const loading_music_scale: f32 = 0.45;
 use chrono::Local;
 use eframe::egui;
 use state::{AppState, ChatUiEntry, ChatUiRole, NotificationAction, NotificationKind, UpdateState};
@@ -85,7 +88,7 @@ impl TahucchiDashboardApp {
         });
 
         // start background music player with saved effective volume
-        let music = MusicPlayer::new(
+        let mut music = MusicPlayer::new(
             config.effectiveMusicVolume(),
             config.music_dir_override.clone(),
         );
@@ -95,10 +98,15 @@ impl TahucchiDashboardApp {
         state.update_status = UpdateState::Checking;
         update::reloadMascotFrames(&mut state);
 
-        // start looping loading screen music while waiting for startup cloud sync
+        // start softer looping loading screen music while waiting for startup cloud sync
         let loading_audio = LoadingAudioPlayer::new();
-        if state.startup_sync_pending {
-            loading_audio.start(loading_loop_audio, state.config.effectiveMusicVolume());
+        if state.startup_sync_pending && state.config.loading_music_enabled {
+            loading_audio.start(
+                loading_loop_audio,
+                state.config.effectiveMusicVolume() * loading_music_scale,
+            );
+        } else if !state.startup_sync_pending && state.config.music_enabled {
+            music.play_current();
         }
 
         // create ui effects engine seeded with the initial route
@@ -322,10 +330,13 @@ impl TahucchiDashboardApp {
             && self.state.startup_sync_started_at.elapsed() >= Duration::from_millis(2800)
         {
             self.state.startup_sync_pending = false;
-            self.loading_audio.stop();
+            self.loading_audio.fade_out_and_stop();
             let sfx_volume = self.state.config.effectiveSoundVolume();
             if sfx_volume > 0.001 {
                 playSfxBytes("transition", transition_reveal_sfx, sfx_volume);
+            }
+            if self.state.config.music_enabled && !self.music.playing {
+                self.music.play_current();
             }
         }
 
@@ -370,6 +381,14 @@ impl eframe::App for TahucchiDashboardApp {
             ctx.request_repaint_after(Duration::from_millis(250));
         } else {
             ctx.request_repaint_after(Duration::from_secs(1));
+        }
+
+        // play a subtle click sound on every primary mouse press
+        if ctx.input(|input| input.pointer.primary_pressed()) {
+            let click_volume = self.state.config.effectiveSoundVolume() * 0.45;
+            if click_volume > 0.001 {
+                playSfxBytes("ui_click", ui_click_sfx, click_volume);
+            }
         }
 
         // render current view tree and dispatch all emitted user actions

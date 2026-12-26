@@ -26,7 +26,7 @@ pub(crate) fn handleSetMasterVolume(
     state.config.master_volume = volume.clamp(0.0, 1.0);
     let music_vol = state.config.effectiveMusicVolume();
     music.set_volume(music_vol);
-    loading_audio.set_volume(music_vol);
+    loading_audio.set_volume(music_vol * 0.45);
     voice_player.set_volume(state.config.effectiveVoiceVolume());
     let _ = state.config.save();
 }
@@ -54,7 +54,7 @@ pub(crate) fn handleSetMusicVolume(
     state.config.music_volume = volume.clamp(0.0, 1.0);
     let music_vol = state.config.effectiveMusicVolume();
     music.set_volume(music_vol);
-    loading_audio.set_volume(music_vol);
+    loading_audio.set_volume(music_vol * 0.45);
     let _ = state.config.save();
 }
 

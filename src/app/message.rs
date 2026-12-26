@@ -38,6 +38,8 @@ pub enum AppMessage {
     SetSoundVolume(f32),
     SetVoiceVolume(f32),
     MusicSetVolume(f32),
+    SetLoadingMusicEnabled(bool),
+    SetMusicEnabled(bool),
     MusicSeek(f64),
     MusicRescan,
     PickMusicFolder,

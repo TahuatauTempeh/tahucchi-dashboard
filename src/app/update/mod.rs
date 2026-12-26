@@ -46,10 +46,13 @@ pub fn handleMessage(
         AppMessage::DismissStartupSync => {
             state.startup_sync_pending = false;
             state.startup_sync_error = None;
-            loading_audio.stop();
+            loading_audio.fade_out_and_stop();
             let sfx_volume = state.config.effectiveSoundVolume();
             if sfx_volume > 0.001 {
                 playSfxBytes("transition", transition_reveal_sfx, sfx_volume);
+            }
+            if state.config.music_enabled && !music.playing {
+                music.play_current();
             }
         }
 
@@ -122,6 +125,24 @@ pub fn handleMessage(
         }
         AppMessage::MusicSetVolume(volume) => {
             audio_and_mascot_handlers::handleSetMusicVolume(state, music, loading_audio, volume);
+        }
+        AppMessage::SetLoadingMusicEnabled(enabled) => {
+            state.config.loading_music_enabled = enabled;
+            let _ = state.config.save();
+            if !enabled {
+                loading_audio.fade_out_and_stop();
+            }
+        }
+        AppMessage::SetMusicEnabled(enabled) => {
+            state.config.music_enabled = enabled;
+            let _ = state.config.save();
+            if enabled {
+                if !state.startup_sync_pending && !music.playing {
+                    music.play_current();
+                }
+            } else {
+                music.stop();
+            }
         }
         AppMessage::MusicSeek(secs) => music.seek(secs),
         AppMessage::MusicRescan => {

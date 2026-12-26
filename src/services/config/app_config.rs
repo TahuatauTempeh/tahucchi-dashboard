@@ -103,6 +103,12 @@ fn defaultChatPlaySfx() -> bool {
     true
 }
 
+// fn defaultTrue() -> bool
+// └── helper returning true for opt-out boolean config fields
+fn defaultTrue() -> bool {
+    true
+}
+
 // app configuration struct
 
 // persistent user preferences stored as dashboard_config.json
@@ -178,6 +184,12 @@ pub struct AppConfig {
     // whether to play a poke sound effect on each assistant reply
     #[serde(default = "defaultChatPlaySfx")]
     pub chat_play_sfx: bool,
+    // whether to play looping music on the startup loading screen
+    #[serde(default = "defaultTrue")]
+    pub loading_music_enabled: bool,
+    // whether to auto-play background music inside the dashboard
+    #[serde(default = "defaultTrue")]
+    pub music_enabled: bool,
 }
 
 impl Default for AppConfig {
@@ -211,6 +223,8 @@ impl Default for AppConfig {
             chat_show_details: false,
             chat_show_timestamps: defaultChatShowTimestamps(),
             chat_play_sfx: defaultChatPlaySfx(),
+            loading_music_enabled: true,
+            music_enabled: true,
         }
     }
 }

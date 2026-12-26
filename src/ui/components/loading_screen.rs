@@ -10,11 +10,11 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Strok
 const fallback_avatar_gif: &[u8] = include_bytes!("../../../assets/tahucchi_live2d.gif");
 
 // seamless looping audio played during the startup sync loading screen
-pub(crate) const loading_loop_audio: &[u8] = include_bytes!("../../../assets/sfx/loading_loop.m4a");
+pub(crate) const loading_loop_audio: &[u8] = include_bytes!("../../../assets/sfx/loading_loop.ogg");
 
 // sparkling reveal chime played when transitioning from loading screen to home
 pub(crate) const transition_reveal_sfx: &[u8] =
-    include_bytes!("../../../assets/sfx/transition_reveal.wav");
+    include_bytes!("../../../assets/sfx/transition_reveal.ogg");
 
 // fn renderSyncLoadingScreen(ctx, state, theme, messages)
 // └── paints the fullscreen startup sync overlay with wavy title, coin-flip avatar, and circular text
