@@ -32,6 +32,7 @@ pub enum AppMessage {
     MusicTogglePlay,
     MusicNext,
     MusicPrev,
+    MusicToggleShuffle,
 
     // audio mixer sliders and folder management
     SetMasterVolume(f32),

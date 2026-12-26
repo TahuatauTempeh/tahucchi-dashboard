@@ -107,6 +107,11 @@ pub fn handleMessage(
         AppMessage::MusicTogglePlay => music.toggle_play(),
         AppMessage::MusicNext => music.next_track(),
         AppMessage::MusicPrev => music.prev_track(),
+        AppMessage::MusicToggleShuffle => {
+            state.config.music_shuffle = !state.config.music_shuffle;
+            music.set_shuffle(state.config.music_shuffle);
+            let _ = state.config.save();
+        }
         AppMessage::SetMasterVolume(volume) => {
             audio_and_mascot_handlers::handleSetMasterVolume(
                 state,

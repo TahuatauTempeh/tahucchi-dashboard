@@ -135,6 +135,82 @@ pub fn formatMmSs(secs: f64) -> String {
     format!("{}:{:02}", total_seconds / 60, total_seconds % 60)
 }
 
+// fn formatTrackDisplayName(file_name: &str) -> String
+// └── turns a raw audio filename like 08_twinkle_math_5_4.ogg into a clean song title
+pub fn formatTrackDisplayName(file_name: &str) -> String {
+    // drop the file extension first
+    let stem = Path::new(file_name)
+        .file_stem()
+        .and_then(|part| part.to_str())
+        .unwrap_or(file_name);
+
+    // strip any leading numeric track prefix such as 01_ or 02-
+    let digit_count = stem.chars().take_while(|ch| ch.is_ascii_digit()).count();
+    let trimmed = if digit_count > 0 {
+        let rest = &stem[digit_count..];
+        if rest.starts_with('_') || rest.starts_with('-') || rest.starts_with(' ') {
+            rest.trim_start_matches(['_', '-', ' '])
+        } else {
+            stem
+        }
+    } else {
+        stem
+    };
+
+    // split on underscores, hyphens, and spaces into clean words
+    let mut words: Vec<&str> = trimmed
+        .split(['_', '-', ' '])
+        .filter(|word| !word.is_empty())
+        .collect();
+
+    // detect trailing time signatures like 5_4, 7_8, 6_8, or 3_4
+    let mut meter_suffix: Option<String> = None;
+    if words.len() >= 3 {
+        let num = words[words.len() - 2];
+        let den = words[words.len() - 1];
+        if num.len() == 1
+            && den.len() == 1
+            && num.chars().all(|ch| ch.is_ascii_digit())
+            && den.chars().all(|ch| ch.is_ascii_digit())
+        {
+            meter_suffix = Some(format!("({num}/{den})"));
+            words.truncate(words.len() - 2);
+        }
+    }
+
+    // title-case each remaining word with friendly spellings for common tags
+    let mut formatted: Vec<String> = words
+        .into_iter()
+        .map(|word| {
+            let lower = word.to_ascii_lowercase();
+            if lower == "lofi" {
+                "Lo-Fi".to_string()
+            } else if lower == "musicbox" {
+                "Music Box".to_string()
+            } else {
+                let mut chars = lower.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect();
+
+    // append the meter badge when present
+    if let Some(meter) = meter_suffix {
+        formatted.push(meter);
+    }
+
+    // fall back to the original filename if nothing remained
+    let result = formatted.join(" ");
+    if result.is_empty() {
+        file_name.to_string()
+    } else {
+        result
+    }
+}
+
 // fn perceptualGain(volume: f32)
 // └── maps a linear 0..1 slider to quadratic gain so volume changes feel natural
 pub(crate) fn perceptualGain(volume: f32) -> f32 {

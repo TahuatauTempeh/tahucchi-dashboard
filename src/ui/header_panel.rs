@@ -207,6 +207,20 @@ pub fn renderMusicBar(
                         if secondaryPillBtn(ui, palette, "Next", has_tracks).clicked() {
                             messages.push(AppMessage::MusicNext);
                         }
+                        // highlight shuffle pill when random playback order is enabled
+                        let shuffle_hover = if music.shuffle {
+                            "Shuffle: On"
+                        } else {
+                            "Shuffle: Off"
+                        };
+                        let shuffle_resp = if music.shuffle {
+                            primaryPillBtn(ui, palette, "Shuffle", has_tracks)
+                        } else {
+                            secondaryPillBtn(ui, palette, "Shuffle", has_tracks)
+                        };
+                        if shuffle_resp.on_hover_text(shuffle_hover).clicked() {
+                            messages.push(AppMessage::MusicToggleShuffle);
+                        }
 
                         ui.label(
                             RichText::new(truncateCharacters(&music.current_track_name(), 26))

@@ -87,11 +87,12 @@ impl TahucchiDashboardApp {
             let _ = startup_tx.send(checkLatestRelease());
         });
 
-        // start background music player with saved effective volume
+        // start background music player with saved effective volume and shuffle mode
         let mut music = MusicPlayer::new(
             config.effectiveMusicVolume(),
             config.music_dir_override.clone(),
         );
+        music.set_shuffle(config.music_shuffle);
 
         // initialize central mvu state and decode dancing mascot frames
         let mut state = AppState::new(config, env_lines);

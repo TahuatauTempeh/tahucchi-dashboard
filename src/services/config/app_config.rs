@@ -190,6 +190,9 @@ pub struct AppConfig {
     // whether to auto-play background music inside the dashboard
     #[serde(default = "defaultTrue")]
     pub music_enabled: bool,
+    // whether to pick the next background music track in random order
+    #[serde(default)]
+    pub music_shuffle: bool,
 }
 
 impl Default for AppConfig {
@@ -225,6 +228,7 @@ impl Default for AppConfig {
             chat_play_sfx: defaultChatPlaySfx(),
             loading_music_enabled: true,
             music_enabled: true,
+            music_shuffle: false,
         }
     }
 }
