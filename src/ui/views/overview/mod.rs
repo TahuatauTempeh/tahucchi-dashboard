@@ -5,7 +5,9 @@ mod live2d_hero;
 mod mascot_widget;
 mod overview_popups;
 
-pub(crate) use live2d_assets::{live2d_annoyed_sfx, live2d_poke_sfx, live2d_voice_clips};
+pub(crate) use live2d_assets::{
+    live2d_annoyed_sfx, live2d_poke_sfx, live2d_voice_clips, ui_click_sfx,
+};
 
 use crate::app::message::AppMessage;
 use crate::app::state::{AppState, OverviewPopup};
@@ -172,7 +174,7 @@ pub fn render(
 mod tests {
     use super::live2d_assets::{
         live2d_annoyed_sfx, live2d_poke_sfx, live2d_portrait_gif, live2d_speeches,
-        live2d_voice_clips,
+        live2d_voice_clips, ui_click_sfx,
     };
     use crate::services::mascot::decodeGifFrames;
 
@@ -190,8 +192,13 @@ mod tests {
         assert_eq!(live2d_voice_clips.len(), live2d_speeches.len());
         for (i, clip) in live2d_voice_clips.iter().enumerate() {
             assert!(!clip.is_empty(), "voice clip {i} should not be empty");
+            assert!(
+                clip.starts_with(b"OggS"),
+                "voice clip {i} should be OGG Opus"
+            );
         }
-        assert!(live2d_poke_sfx.starts_with(b"RIFF"));
-        assert!(live2d_annoyed_sfx.starts_with(b"RIFF"));
+        assert!(live2d_poke_sfx.starts_with(b"OggS"));
+        assert!(live2d_annoyed_sfx.starts_with(b"OggS"));
+        assert!(ui_click_sfx.starts_with(b"OggS"));
     }
 }

@@ -92,6 +92,23 @@ pub(crate) fn renderAudioSection(
             messages.push(AppMessage::MusicSetVolume(music));
         }
     });
+    ui.add_space(6.0);
+
+    let mut loading_music_enabled = state.config.loading_music_enabled;
+    if ui
+        .checkbox(&mut loading_music_enabled, "Enable loading screen music")
+        .changed()
+    {
+        messages.push(AppMessage::SetLoadingMusicEnabled(loading_music_enabled));
+    }
+
+    let mut music_enabled = state.config.music_enabled;
+    if ui
+        .checkbox(&mut music_enabled, "Enable background music (auto-play)")
+        .changed()
+    {
+        messages.push(AppMessage::SetMusicEnabled(music_enabled));
+    }
 }
 
 // fn drawThemeSwatchCard(ui, candidate, active_theme, selected)

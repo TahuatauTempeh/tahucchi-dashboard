@@ -5,7 +5,9 @@ use crate::app::state::AppState;
 use crate::services::mascot::decodeGifFrames;
 use crate::ui::components::badgePill;
 use crate::ui::theme::ThemePalette;
-use crate::ui::views::overview::live2d_assets::{live2d_portrait_gif, live2d_speeches};
+use crate::ui::views::overview::live2d_assets::{
+    annoyed_speech_indices, calm_speech_indices, live2d_portrait_gif, live2d_speeches,
+};
 use eframe::egui::{
     self, Align, Color32, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect,
     RichText, Sense, Stroke, TextureOptions, Ui, Vec2,
@@ -116,15 +118,20 @@ pub(crate) fn renderLive2dHero(
                     }
                     let is_annoyed = state.live2d_poke_streak >= 4
                         || state.live2d_annoyed_until.is_some_and(|until| now < until);
-                    state.live2d_speech_idx = if is_annoyed {
-                        if (3..=5).contains(&state.live2d_speech_idx) {
-                            3 + ((state.live2d_speech_idx - 3 + 1) % 3)
-                        } else {
-                            3
-                        }
+                    // cycle through annoyed or calm speech pools separately
+                    let pool = if is_annoyed {
+                        annoyed_speech_indices
                     } else {
-                        (state.live2d_speech_idx + 1) % live2d_speeches.len()
+                        calm_speech_indices
                     };
+                    let next_speech_idx = match pool
+                        .iter()
+                        .position(|&entry| entry == state.live2d_speech_idx)
+                    {
+                        Some(pos) => pool[(pos + 1) % pool.len()],
+                        None => pool[0],
+                    };
+                    state.live2d_speech_idx = next_speech_idx;
 
                     messages.push(AppMessage::PlayPokeSfx {
                         annoyed: is_annoyed,

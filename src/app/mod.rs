@@ -4,16 +4,20 @@ pub mod message;
 pub mod state;
 pub mod update;
 
-use crate::services::audio::{playSfxBytes, DialogueVoicePlayer, MusicPlayer};
+use crate::services::audio::{playSfxBytes, DialogueVoicePlayer, LoadingAudioPlayer, MusicPlayer};
 use crate::services::chat::ChatReplyResult;
 use crate::services::config::{findEnvValue, loadEnvFile, AppConfig};
 use crate::services::database::{DbCommand, DbEvent, DbWorker};
 use crate::services::github::{checkLatestRelease, ReleaseInfo};
 use crate::services::process::BotRunner;
 use crate::ui;
+use crate::ui::components::loading_screen::{loading_loop_audio, transition_reveal_sfx};
 use crate::ui::effects::UiEffects;
 use crate::ui::theme;
-use crate::ui::views::overview::live2d_poke_sfx;
+use crate::ui::views::overview::{live2d_poke_sfx, ui_click_sfx};
+
+// softer relative scale for startup loading screen music (squared by perceptualGain -> ~0.61x BGM)
+pub(crate) const loading_music_scale: f32 = 0.78;
 use chrono::Local;
 use eframe::egui;
 use state::{AppState, ChatUiEntry, ChatUiRole, NotificationAction, NotificationKind, UpdateState};
@@ -35,6 +39,7 @@ pub struct TahucchiDashboardApp {
     runner: BotRunner,
     music: MusicPlayer,
     voice_player: DialogueVoicePlayer,
+    loading_audio: LoadingAudioPlayer,
     effects: UiEffects,
     update_tx: Sender<Result<ReleaseInfo, String>>,
     update_rx: Receiver<Result<ReleaseInfo, String>>,
@@ -82,16 +87,28 @@ impl TahucchiDashboardApp {
             let _ = startup_tx.send(checkLatestRelease());
         });
 
-        // start background music player with saved effective volume
-        let music = MusicPlayer::new(
+        // start background music player with saved effective volume and shuffle mode
+        let mut music = MusicPlayer::new(
             config.effectiveMusicVolume(),
             config.music_dir_override.clone(),
         );
+        music.set_shuffle(config.music_shuffle);
 
         // initialize central mvu state and decode dancing mascot frames
         let mut state = AppState::new(config, env_lines);
         state.update_status = UpdateState::Checking;
         update::reloadMascotFrames(&mut state);
+
+        // start softer looping loading screen music while waiting for startup cloud sync
+        let loading_audio = LoadingAudioPlayer::new();
+        if state.startup_sync_pending && state.config.loading_music_enabled {
+            loading_audio.start(
+                loading_loop_audio,
+                state.config.effectiveMusicVolume() * loading_music_scale,
+            );
+        } else if !state.startup_sync_pending && state.config.music_enabled {
+            music.play_current();
+        }
 
         // create ui effects engine seeded with the initial route
         let effects = UiEffects::new(state.active_route);
@@ -102,6 +119,7 @@ impl TahucchiDashboardApp {
             runner: BotRunner::new(),
             music,
             voice_player: DialogueVoicePlayer::new(),
+            loading_audio,
             effects,
             update_tx,
             update_rx,
@@ -128,10 +146,10 @@ impl TahucchiDashboardApp {
                         &snapshot.messages,
                     );
 
-                    // unlock startup sync loading screen once connected cleanly
+                    // mark startup sync ready once connected cleanly (held open at least 2.8s)
                     if self.state.startup_sync_pending {
                         if snapshot.connected && snapshot.error.is_none() {
-                            self.state.startup_sync_pending = false;
+                            self.state.startup_sync_ready = true;
                             self.state.startup_sync_error = None;
                         } else if let Some(ref error) = snapshot.error {
                             self.state.startup_sync_error = Some(error.clone());
@@ -307,6 +325,22 @@ impl TahucchiDashboardApp {
             }
         }
 
+        // transition out of loading screen after sync is ready and minimum duration elapsed
+        if self.state.startup_sync_pending
+            && self.state.startup_sync_ready
+            && self.state.startup_sync_started_at.elapsed() >= Duration::from_millis(2800)
+        {
+            self.state.startup_sync_pending = false;
+            self.loading_audio.fade_out_and_stop();
+            let sfx_volume = self.state.config.effectiveSoundVolume();
+            if sfx_volume > 0.001 {
+                playSfxBytes("transition", transition_reveal_sfx, sfx_volume);
+            }
+            if self.state.config.music_enabled && !self.music.playing {
+                self.music.play_current();
+            }
+        }
+
         // expire status banner after six seconds
         if let Some((_, _, shown_at)) = &self.state.status_banner {
             if shown_at.elapsed() > Duration::from_secs(6) {
@@ -350,6 +384,14 @@ impl eframe::App for TahucchiDashboardApp {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
 
+        // play a subtle click sound on every primary mouse press
+        if ctx.input(|input| input.pointer.primary_pressed()) {
+            let click_volume = self.state.config.effectiveSoundVolume() * 0.45;
+            if click_volume > 0.001 {
+                playSfxBytes("ui_click", ui_click_sfx, click_volume);
+            }
+        }
+
         // render current view tree and dispatch all emitted user actions
         let messages = ui::render(
             ctx,
@@ -367,6 +409,7 @@ impl eframe::App for TahucchiDashboardApp {
                 &mut self.runner,
                 &mut self.music,
                 &self.voice_player,
+                &self.loading_audio,
                 &mut self.effects,
                 &self.update_tx,
                 &self.dialog_tx,

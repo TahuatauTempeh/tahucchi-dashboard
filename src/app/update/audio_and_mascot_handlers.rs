@@ -1,9 +1,10 @@
 // handlers for background music, volume mixer, mascot gif/png loading, and poke audio
 
+use crate::app::loading_music_scale;
 use crate::app::state::AppState;
 use crate::app::DialogResult;
 use crate::services::audio::{
-    pickMusicFolderDialog, playSfxBytes, DialogueVoicePlayer, MusicPlayer,
+    pickMusicFolderDialog, playSfxBytes, DialogueVoicePlayer, LoadingAudioPlayer, MusicPlayer,
 };
 use crate::services::mascot::{
     loadDefaultMascotFrames, loadMascotFrames, pickMascotFileDialog,
@@ -14,16 +15,19 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Instant;
 
-// fn handleSetMasterVolume(state: &mut AppState, music: &mut MusicPlayer, voice_player: &DialogueVoicePlayer, volume: f32)
-// └── updates master volume, applies live gain to music and voice, and saves config
+// fn handleSetMasterVolume(state, music, voice_player, loading_audio, volume)
+// └── updates master volume, applies live gain to all active players, and saves config
 pub(crate) fn handleSetMasterVolume(
     state: &mut AppState,
     music: &mut MusicPlayer,
     voice_player: &DialogueVoicePlayer,
+    loading_audio: &LoadingAudioPlayer,
     volume: f32,
 ) {
     state.config.master_volume = volume.clamp(0.0, 1.0);
-    music.set_volume(state.config.effectiveMusicVolume());
+    let music_vol = state.config.effectiveMusicVolume();
+    music.set_volume(music_vol);
+    loading_audio.set_volume(music_vol * loading_music_scale);
     voice_player.set_volume(state.config.effectiveVoiceVolume());
     let _ = state.config.save();
 }
@@ -40,15 +44,18 @@ pub(crate) fn handleSetVoiceVolume(
     let _ = state.config.save();
 }
 
-// fn handleSetMusicVolume(state: &mut AppState, music: &mut MusicPlayer, volume: f32)
+// fn handleSetMusicVolume(state, music, loading_audio, volume)
 // └── updates music volume live without restarting the track and persists config
 pub(crate) fn handleSetMusicVolume(
     state: &mut AppState,
     music: &mut MusicPlayer,
+    loading_audio: &LoadingAudioPlayer,
     volume: f32,
 ) {
     state.config.music_volume = volume.clamp(0.0, 1.0);
-    music.set_volume(state.config.effectiveMusicVolume());
+    let music_vol = state.config.effectiveMusicVolume();
+    music.set_volume(music_vol);
+    loading_audio.set_volume(music_vol * loading_music_scale);
     let _ = state.config.save();
 }
 

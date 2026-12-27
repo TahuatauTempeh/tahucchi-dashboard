@@ -1,12 +1,14 @@
 // persistent background music player using native platform backends
 
-use crate::services::audio::audio_files::{findMusicDir, perceptualGain, scanMusicDir};
+use crate::services::audio::audio_files::{
+    findMusicDir, formatTrackDisplayName, perceptualGain, scanMusicDir,
+};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 // platform jxa script for live volume/seek playback on macos
 #[cfg(target_os = "macos")]
@@ -18,7 +20,32 @@ var env = $.NSProcessInfo.processInfo.environment;
 var path = env.objectForKey("TAHU_AUDIO_PATH").js;
 var vol = parseFloat(env.objectForKey("TAHU_AUDIO_VOL").js || "0.5");
 var url = $.NSURL.fileURLWithPath(path);
-var player = $.AVAudioPlayer.alloc.initWithContentsOfURLError(url, null);
+var fm = $.NSFileManager.defaultManager;
+function openAudioPlayer(pth) {
+    var srcUrl = $.NSURL.fileURLWithPath(pth);
+    var err = Ref();
+    var p = $.AVAudioPlayer.alloc.initWithContentsOfURLError(srcUrl, err);
+    if (p && !p.isNil() && p.prepareToPlay) return p;
+    var attrs = fm.attributesOfItemAtPathError(pth, null);
+    var fsize = (attrs && !attrs.isNil() && attrs.objectForKey($.NSFileSize)) ? attrs.objectForKey($.NSFileSize).longLongValue : 0;
+    var base = pth.split("/").pop().replace(/[^a-zA-Z0-9._-]/g, "_");
+    var cafPath = $.NSTemporaryDirectory().js + "tahu_caf_" + base + "_" + fsize + ".caf";
+    if (!fm.fileExistsAtPath(cafPath)) {
+        var af = $.AVAudioFile.alloc.initForReadingError(srcUrl, err);
+        if (!af || af.isNil()) return null;
+        var fmt = af.processingFormat;
+        var buf = $.AVAudioPCMBuffer.alloc.initWithPCMFormatFrameCapacity(fmt, af.length);
+        if (!af.readIntoBufferError(buf, err)) return null;
+        var cafUrl = $.NSURL.fileURLWithPath(cafPath);
+        var out = $.AVAudioFile.alloc.initForWritingSettingsError(cafUrl, fmt.settings, err);
+        if (!out || out.isNil()) return null;
+        if (!out.writeFromBufferError(buf, err)) return null;
+    }
+    var p2 = $.AVAudioPlayer.alloc.initWithContentsOfURLError($.NSURL.fileURLWithPath(cafPath), err);
+    if (p2 && !p2.isNil() && p2.prepareToPlay) return p2;
+    return null;
+}
+var player = openAudioPlayer(path);
 var stdout = $.NSFileHandle.fileHandleWithStandardOutput;
 var stdin = $.NSFileHandle.fileHandleWithStandardInput;
 function emit(s) {
@@ -29,7 +56,6 @@ if (!player || player.isNil()) {
     $.exit(1);
 }
 player.volume = Math.max(0, Math.min(1, isNaN(vol) ? 0.5 : vol));
-player.prepareToPlay;
 player.play;
 function report() {
     var p = player.playing ? 1 : 0;
@@ -160,6 +186,7 @@ pub struct MusicPlayer {
     pub current_index: usize,
     pub playing: bool,
     pub paused: bool,
+    pub shuffle: bool,
     pub volume: f32,
     pub position_secs: f64,
     pub duration_secs: f64,
@@ -182,6 +209,7 @@ impl MusicPlayer {
             current_index: 0,
             playing: false,
             paused: false,
+            shuffle: false,
             volume: volume.clamp(0.0, 1.0),
             position_secs: 0.0,
             duration_secs: 0.0,
@@ -226,14 +254,46 @@ impl MusicPlayer {
         }
     }
 
+    // fn set_shuffle(&mut self, enabled: bool)
+    // └── turns random next-track selection on or off
+    pub fn set_shuffle(&mut self, enabled: bool) {
+        self.shuffle = enabled;
+    }
+
+    // fn pickNextIndex(&self) -> usize
+    // └── picks either the sequential next track or a different random track when shuffle is on
+    pub(crate) fn pickNextIndex(&self) -> usize {
+        if self.tracks.is_empty() {
+            return 0;
+        }
+        if !self.shuffle || self.tracks.len() == 1 {
+            return (self.current_index + 1) % self.tracks.len();
+        }
+
+        // mix wall-clock nanos with current index to pick a varied next track
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.subsec_nanos() as usize)
+            .unwrap_or(0);
+        let mixed = nanos ^ self.current_index.wrapping_mul(2654435761);
+        let candidate = mixed % (self.tracks.len() - 1);
+
+        // shift past current_index so shuffle never repeats the same song back to back
+        if candidate >= self.current_index {
+            candidate + 1
+        } else {
+            candidate
+        }
+    }
+
     // fn current_track_name(&self)
-    // └── returns the active track filename or a friendly empty state message
+    // └── returns a clean display title for the active track or an empty state message
     pub fn current_track_name(&self) -> String {
         self.tracks
             .get(self.current_index)
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str())
-            .map(ToOwned::to_owned)
+            .map(formatTrackDisplayName)
             .unwrap_or_else(|| "No audio files in selected folder".to_string())
     }
 
@@ -269,7 +329,7 @@ impl MusicPlayer {
             return;
         }
 
-        self.current_index = (self.current_index + 1) % self.tracks.len();
+        self.current_index = self.pickNextIndex();
         if self.playing {
             self.play_current();
         } else {
@@ -486,7 +546,7 @@ impl MusicPlayer {
                 self.playing = false;
                 self.paused = false;
             } else {
-                self.current_index = (self.current_index + 1) % self.tracks.len();
+                self.current_index = self.pickNextIndex();
                 self.play_current();
             }
         }
