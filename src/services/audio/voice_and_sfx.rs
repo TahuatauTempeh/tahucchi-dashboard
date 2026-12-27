@@ -147,6 +147,31 @@ fn playSfxViaMacosDaemon(path: &Path, gain: f32) {
 ObjC.import("AVFoundation");
 ObjC.import("Foundation");
 var stdin = $.NSFileHandle.fileHandleWithStandardInput;
+var fm = $.NSFileManager.defaultManager;
+function openAudioPlayer(pth) {
+    var srcUrl = $.NSURL.fileURLWithPath(pth);
+    var err = Ref();
+    var p = $.AVAudioPlayer.alloc.initWithContentsOfURLError(srcUrl, err);
+    if (p && !p.isNil() && p.prepareToPlay) return p;
+    var attrs = fm.attributesOfItemAtPathError(pth, null);
+    var fsize = (attrs && !attrs.isNil() && attrs.objectForKey($.NSFileSize)) ? attrs.objectForKey($.NSFileSize).longLongValue : 0;
+    var base = pth.split("/").pop().replace(/[^a-zA-Z0-9._-]/g, "_");
+    var cafPath = $.NSTemporaryDirectory().js + "tahu_caf_" + base + "_" + fsize + ".caf";
+    if (!fm.fileExistsAtPath(cafPath)) {
+        var af = $.AVAudioFile.alloc.initForReadingError(srcUrl, err);
+        if (!af || af.isNil()) return null;
+        var fmt = af.processingFormat;
+        var buf = $.AVAudioPCMBuffer.alloc.initWithPCMFormatFrameCapacity(fmt, af.length);
+        if (!af.readIntoBufferError(buf, err)) return null;
+        var cafUrl = $.NSURL.fileURLWithPath(cafPath);
+        var out = $.AVAudioFile.alloc.initForWritingSettingsError(cafUrl, fmt.settings, err);
+        if (!out || out.isNil()) return null;
+        if (!out.writeFromBufferError(buf, err)) return null;
+    }
+    var p2 = $.AVAudioPlayer.alloc.initWithContentsOfURLError($.NSURL.fileURLWithPath(cafPath), err);
+    if (p2 && !p2.isNil() && p2.prepareToPlay) return p2;
+    return null;
+}
 var pool = [];
 var buf = "";
 while (true) {
@@ -165,11 +190,9 @@ while (true) {
         if (cmd !== "play") continue;
         var vol = parseFloat(line.slice(sp1 + 1, sp2));
         var pth = line.slice(sp2 + 1);
-        var url = $.NSURL.fileURLWithPath(pth);
-        var player = $.AVAudioPlayer.alloc.initWithContentsOfURLError(url, null);
+        var player = openAudioPlayer(pth);
         if (player && !player.isNil()) {
             player.volume = Math.max(0, Math.min(1, isNaN(vol) ? 0.5 : vol));
-            player.prepareToPlay;
             player.play;
             pool.push(player);
             if (pool.length > 8) pool.shift();
@@ -384,13 +407,36 @@ ObjC.import("stdlib");
 var env = $.NSProcessInfo.processInfo.environment;
 var path = env.objectForKey("TAHU_AUDIO_PATH").js;
 var vol = parseFloat(env.objectForKey("TAHU_AUDIO_VOL").js || "0.5");
-var url = $.NSURL.fileURLWithPath(path);
-var player = $.AVAudioPlayer.alloc.initWithContentsOfURLError(url, null);
+var fm = $.NSFileManager.defaultManager;
+function openAudioPlayer(pth) {
+    var srcUrl = $.NSURL.fileURLWithPath(pth);
+    var err = Ref();
+    var p = $.AVAudioPlayer.alloc.initWithContentsOfURLError(srcUrl, err);
+    if (p && !p.isNil() && p.prepareToPlay) return p;
+    var attrs = fm.attributesOfItemAtPathError(pth, null);
+    var fsize = (attrs && !attrs.isNil() && attrs.objectForKey($.NSFileSize)) ? attrs.objectForKey($.NSFileSize).longLongValue : 0;
+    var base = pth.split("/").pop().replace(/[^a-zA-Z0-9._-]/g, "_");
+    var cafPath = $.NSTemporaryDirectory().js + "tahu_caf_" + base + "_" + fsize + ".caf";
+    if (!fm.fileExistsAtPath(cafPath)) {
+        var af = $.AVAudioFile.alloc.initForReadingError(srcUrl, err);
+        if (!af || af.isNil()) return null;
+        var fmt = af.processingFormat;
+        var buf = $.AVAudioPCMBuffer.alloc.initWithPCMFormatFrameCapacity(fmt, af.length);
+        if (!af.readIntoBufferError(buf, err)) return null;
+        var cafUrl = $.NSURL.fileURLWithPath(cafPath);
+        var out = $.AVAudioFile.alloc.initForWritingSettingsError(cafUrl, fmt.settings, err);
+        if (!out || out.isNil()) return null;
+        if (!out.writeFromBufferError(buf, err)) return null;
+    }
+    var p2 = $.AVAudioPlayer.alloc.initWithContentsOfURLError($.NSURL.fileURLWithPath(cafPath), err);
+    if (p2 && !p2.isNil() && p2.prepareToPlay) return p2;
+    return null;
+}
+var player = openAudioPlayer(path);
 var stdin = $.NSFileHandle.fileHandleWithStandardInput;
 if (!player || player.isNil()) { $.exit(1); }
 player.numberOfLoops = -1;
 player.volume = Math.max(0, Math.min(1, isNaN(vol) ? 0.5 : vol));
-player.prepareToPlay;
 player.play;
 var buf = "";
 while (true) {

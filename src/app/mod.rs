@@ -16,8 +16,8 @@ use crate::ui::effects::UiEffects;
 use crate::ui::theme;
 use crate::ui::views::overview::{live2d_poke_sfx, ui_click_sfx};
 
-// softer relative gain multiplier for startup loading screen music
-const loading_music_scale: f32 = 0.45;
+// softer relative scale for startup loading screen music (squared by perceptualGain -> ~0.61x BGM)
+pub(crate) const loading_music_scale: f32 = 0.78;
 use chrono::Local;
 use eframe::egui;
 use state::{AppState, ChatUiEntry, ChatUiRole, NotificationAction, NotificationKind, UpdateState};

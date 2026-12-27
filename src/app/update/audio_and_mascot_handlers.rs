@@ -1,5 +1,6 @@
 // handlers for background music, volume mixer, mascot gif/png loading, and poke audio
 
+use crate::app::loading_music_scale;
 use crate::app::state::AppState;
 use crate::app::DialogResult;
 use crate::services::audio::{
@@ -26,7 +27,7 @@ pub(crate) fn handleSetMasterVolume(
     state.config.master_volume = volume.clamp(0.0, 1.0);
     let music_vol = state.config.effectiveMusicVolume();
     music.set_volume(music_vol);
-    loading_audio.set_volume(music_vol * 0.45);
+    loading_audio.set_volume(music_vol * loading_music_scale);
     voice_player.set_volume(state.config.effectiveVoiceVolume());
     let _ = state.config.save();
 }
@@ -54,7 +55,7 @@ pub(crate) fn handleSetMusicVolume(
     state.config.music_volume = volume.clamp(0.0, 1.0);
     let music_vol = state.config.effectiveMusicVolume();
     music.set_volume(music_vol);
-    loading_audio.set_volume(music_vol * 0.45);
+    loading_audio.set_volume(music_vol * loading_music_scale);
     let _ = state.config.save();
 }
 
