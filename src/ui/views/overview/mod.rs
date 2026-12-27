@@ -192,6 +192,10 @@ mod tests {
         assert_eq!(live2d_voice_clips.len(), live2d_speeches.len());
         for (i, clip) in live2d_voice_clips.iter().enumerate() {
             assert!(!clip.is_empty(), "voice clip {i} should not be empty");
+            assert!(
+                clip.starts_with(b"OggS"),
+                "voice clip {i} should be OGG Opus"
+            );
         }
         assert!(live2d_poke_sfx.starts_with(b"OggS"));
         assert!(live2d_annoyed_sfx.starts_with(b"OggS"));

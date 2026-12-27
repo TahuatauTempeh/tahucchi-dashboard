@@ -34,7 +34,7 @@ impl DialogueVoicePlayer {
         }
         self.stop();
 
-        let temp_path = std::env::temp_dir().join(format!("tahu_voice_{clip_idx}.m4a"));
+        let temp_path = std::env::temp_dir().join(format!("tahu_voice_{clip_idx}.ogg"));
         let needs_write = match fs::metadata(&temp_path) {
             Ok(meta) => meta.len() != bytes.len() as u64,
             Err(_) => true,

@@ -10,18 +10,18 @@ pub(crate) const ui_click_sfx: &[u8] = include_bytes!("../../../../assets/sfx/ui
 
 // bundled japanese kuudere voice reaction clips paired with live2d_speeches
 pub(crate) const live2d_voice_clips: &[&[u8]] = &[
-    include_bytes!("../../../../assets/voices/line_0.m4a"),
-    include_bytes!("../../../../assets/voices/line_1.m4a"),
-    include_bytes!("../../../../assets/voices/line_2.m4a"),
-    include_bytes!("../../../../assets/voices/line_3.m4a"),
-    include_bytes!("../../../../assets/voices/line_4.m4a"),
-    include_bytes!("../../../../assets/voices/line_5.m4a"),
-    include_bytes!("../../../../assets/voices/line_6.m4a"),
-    include_bytes!("../../../../assets/voices/line_7.m4a"),
-    include_bytes!("../../../../assets/voices/line_8.m4a"),
-    include_bytes!("../../../../assets/voices/line_9.m4a"),
-    include_bytes!("../../../../assets/voices/line_10.m4a"),
-    include_bytes!("../../../../assets/voices/line_11.m4a"),
+    include_bytes!("../../../../assets/voices/line_0.ogg"),
+    include_bytes!("../../../../assets/voices/line_1.ogg"),
+    include_bytes!("../../../../assets/voices/line_2.ogg"),
+    include_bytes!("../../../../assets/voices/line_3.ogg"),
+    include_bytes!("../../../../assets/voices/line_4.ogg"),
+    include_bytes!("../../../../assets/voices/line_5.ogg"),
+    include_bytes!("../../../../assets/voices/line_6.ogg"),
+    include_bytes!("../../../../assets/voices/line_7.ogg"),
+    include_bytes!("../../../../assets/voices/line_8.ogg"),
+    include_bytes!("../../../../assets/voices/line_9.ogg"),
+    include_bytes!("../../../../assets/voices/line_10.ogg"),
+    include_bytes!("../../../../assets/voices/line_11.ogg"),
 ];
 
 // english dialogue lines shown above the live2d portrait when poked
